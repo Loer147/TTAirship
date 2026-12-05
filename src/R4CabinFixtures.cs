@@ -1,0 +1,370 @@
+using System.IO.Compression;
+using System.Reflection;
+using System.Text.Json;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UObject=UnityEngine.Object;
+
+namespace TTAirship;
+
+internal sealed class R4CabinFixtures
+{
+    internal sealed record Instance(string Name,string Mesh,float[] Position,float[] Normal,float[] Up,string Role,string Action,float[] Pick,float Scale=1f);
+    sealed record BounceData(string Name,float[] Position,float Radius,float Intensity);
+    sealed record LampData(string Name,string Channel,float[] Position,float Radius,float Intensity,BounceData[] Bounces);
+    internal sealed record SpotData(string Name,float[] Position,float[] Direction,float Radius,float Intensity,float Outer,float Inner);
+    sealed record Pack(byte[] Texture,MeshData[] Meshes,Instance[] Instances,LampData[] Lamps,SpotData[] Spots,
+        Dictionary<string,int[]> HullLampFaces,Dictionary<string,float[]> LampFinishes,byte[] LitOpal,R4RoomHighlights.Window[] Windows);
+    static readonly Lazy<Pack> art=new(Read);
+    internal static int[] OmittedFaces(string name)=>art.Value.HullLampFaces.TryGetValue(name,out var faces)?faces:Array.Empty<int>();
+    readonly Circuit[] circuits={new(),new(),new(),new(),new()};
+    readonly Material glass,litGlass,searchlightGlass,litSearchlightGlass;
+    readonly List<Light> searchlights=new();
+    readonly List<Renderer> searchlightLenses=new();
+    readonly R4LightAtmosphere atmosphere;
+    readonly R4RoomHighlights highlights;
+    bool? searchlightsOn;
+    readonly Transform column;
+    Transform hornCap=null!,searchlightCap=null!;
+    float hornTravel,searchlightTravel;
+    bool finishHornPress;
+    readonly R4LampDisplay collision;
+    float columnFraction=float.NaN;
+
+    sealed class Circuit
+    {
+        internal readonly List<Light> Sources=new();
+        internal Transform Rocker=null!;
+        internal Quaternion Rest;
+        internal readonly List<Renderer> Globes=new();
+        internal readonly List<Renderer> Fixture=new();
+        internal bool? State;
+    }
+
+    static Pack Read()
+    {
+        using var source=Assembly.GetExecutingAssembly().GetManifestResourceStream("TTAirship.R4CabinFixtures.bin")
+            ?? throw new InvalidDataException("Missing R4 cabin fixtures");
+        using var unpack=new GZipStream(source,CompressionMode.Decompress);
+        return JsonSerializer.Deserialize<Pack>(unpack) ?? throw new InvalidDataException("Invalid R4 cabin fixtures");
+    }
+
+    static int Channel(string name)=>name switch {
+        "cockpit"=>0,"hall"=>1,"bedroom"=>2,"bathroom"=>3,"corridor"=>4,
+        _=>throw new InvalidDataException("Unknown R4 lighting circuit "+name)
+    };
+
+    // Only the hall circuit excludes the private surfaces. Past its furthest
+    // lamp's range, another batch cannot change the light reaching a face.
+    internal static float HallReachAft()
+        =>art.Value.Lamps.Where(lamp=>lamp.Channel=="hall").Min(lamp=>Math.Min(
+            lamp.Position[2]-lamp.Radius,
+            lamp.Bounces.Select(bounce=>bounce.Position[2]-bounce.Radius).DefaultIfEmpty(float.PositiveInfinity).Min()));
+
+    // Remove the cockpit lamp moved into the fixtures and two obsolete wall
+    // lamps. Other parts sharing those original materials remain in the hull.
+    internal static MeshData? WithoutCockpitLamp(MeshData source)
+    {
+        if(!art.Value.HullLampFaces.TryGetValue(source.Name,out var faces))return source;
+        var original=source.Triangles;
+        if(original.Length==faces.Length*3)return null;
+        var kept=new int[original.Length-faces.Length*3];
+        int begin=0,write=0;
+        foreach(int face in faces){
+            int length=face*3-begin;
+            Array.Copy(original,begin,kept,write,length);
+            write+=length;
+            begin=face*3+3;
+        }
+        Array.Copy(original,begin,kept,write,original.Length-begin);
+        return new MeshData{Name=source.Name,Node=source.Node,Material=source.Material,Vertices=source.Vertices,
+            Normals=source.Normals,UV=source.UV,Triangles=kept};
+    }
+
+    internal R4CabinFixtures(Transform root,Action<UObject> own,Action<Collider,string> register,
+        Func<MeshData,Mesh> geometry,Func<string,Material> originalMaterial,R4LampDisplay.Finishes warningFinishes,
+        R4Refinished artKit,MeshData glazing,List<(Mesh Geometry,Texture Paint)> windowSurfaces,bool furnished=false)
+    {
+        var pack=art.Value;
+        var atlas=new Texture2D(1024,1024,TextureFormat.DXT1,true,false){name="R4 cabin enamel and markings",
+            wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Trilinear,anisoLevel=4};
+        own(atlas);
+        atlas.LoadRawTextureData(new Il2CppStructArray<byte>(pack.Texture));
+        atlas.Apply(false,true);
+        var shader=Shader.Find("Standard");
+        Material Material(string name,Color tint,float gloss){
+            var value=new Material(shader){name=name,color=tint};
+            own(value);
+            value.SetFloat("_Glossiness",gloss);
+            return value;
+        }
+        var finish=Material("R4 painted equipment",Color.white,.36f);
+        finish.mainTexture=atlas;
+        artKit.Labels.Bind("fixtures",finish,atlas);
+        finish.SetFloat("_Metallic",.18f);
+        // TLD's shipped "Standard" only exposes _Color and _MainTex. Its
+        // compiled deferred program has no Unity Standard emission variant.
+        var glowingAtlas=new Texture2D(128,256,TextureFormat.RGBAHalf,false,true){name="R4 illuminated opal atlas",
+            wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Bilinear};
+        own(glowingAtlas);
+        glowingAtlas.LoadRawTextureData(new Il2CppStructArray<byte>(pack.LitOpal));
+        glowingAtlas.Apply(false,true);
+        litGlass=new Material(Shader.Find("Unlit/Texture")){name="R4 opal · on",mainTexture=glowingAtlas};
+        own(litGlass);
+        searchlightGlass=artKit.Surface;
+        // The new lens has its own authored UVs. An unlit HDR swatch supplies
+        // the powered state without mapping the old ceiling-glass atlas.
+        var searchlightRadiance=new Texture2D(1,1,TextureFormat.RGBAHalf,false,true);
+        own(searchlightRadiance);
+        var texel=new float[]{2.85f,2.20f,1.43f,1f}
+            .SelectMany(value=>BitConverter.GetBytes(BitConverter.HalfToUInt16Bits((Half)value))).ToArray();
+        searchlightRadiance.LoadRawTextureData(new Il2CppStructArray<byte>(texel));
+        searchlightRadiance.Apply(false,true);
+        litSearchlightGlass=new Material(Shader.Find("Unlit/Texture")){
+            name="R4 searchlight · on",mainTexture=searchlightRadiance};
+        own(litSearchlightGlass);
+        var specular=R4EquipmentShader.Specular;
+        var housingShader=specular!=null ? specular : Shader.Find("Legacy Shaders/VertexLit");
+        Material Housing(string key){
+            var source=originalMaterial(key);
+            var material=new Material(housingShader){name=key+" · cabin lamp",color=source.color,mainTexture=source.mainTexture};
+            own(material);
+            var physical=pack.LampFinishes[key];
+            float reflectivity=Mathf.Lerp(.055f,.70f,physical[0]),gloss=1f-physical[1];
+            var highlight=key.EndsWith("暗黄铜轴衬",StringComparison.Ordinal)
+                ? new Color(reflectivity,.74f*reflectivity,.38f*reflectivity,gloss)
+                : new Color(reflectivity,reflectivity,reflectivity,gloss);
+            if(specular!=null){
+                var finishMap=new Texture2D(1,1,TextureFormat.RGBA32,false,true);
+                own(finishMap);finishMap.SetPixel(0,0,highlight);finishMap.Apply(false,true);
+                material.SetTexture("_SpecGlossMap",finishMap);
+                material.SetFloat("_GlossMapScale",1);
+                material.SetFloat("_NormalMapStrength",0);
+            }else{
+                material.SetColor("_SpecColor",highlight);
+                material.SetColor("_Emission",Color.black);
+                material.SetFloat("_Shininess",gloss);
+            }
+            return material;
+        }
+        var warning=Material("R4 collision warning lens",Color.white,.45f);
+        var meshes=pack.Meshes.Where(m=>!artKit.Has(m.Name)).ToDictionary(m=>m.Name,m=>{
+            var mesh=geometry(m);
+            mesh.UploadMeshData(true);
+            return mesh;
+        });
+        var lampMaterials=pack.Meshes.Where(m=>m.Name.StartsWith("ceiling lamp / ",StringComparison.Ordinal) ||
+            m.Name.StartsWith("corridor wall lamp / ",StringComparison.Ordinal))
+            .ToDictionary(m=>m.Name,m=>Housing(m.Material));
+        glass=lampMaterials["ceiling lamp / HW07P / 暖象牙乳玻璃"];
+        Transform Child(string name,Vector3 position){
+            var part=new GameObject("R4 "+name);
+            part.transform.SetParent(root,false);
+            part.transform.localPosition=position;
+            return part.transform;
+        }
+        Renderer? lens=null;
+        Transform? fluid=null;
+        // The fixture pack owns switch and corridor-lamp installation positions.
+        // The refinished kit supplies their surfaces and the fitted deck hardware.
+        static bool RoomMount(Instance item)=>item.Action.StartsWith("light.",StringComparison.Ordinal) ||
+            item.Role.StartsWith("switch.",StringComparison.Ordinal) || item.Role is "shade.corridor" or "globe.corridor";
+        foreach(var part in artKit.Instances.Where(item=>!RoomMount(item)).Concat(pack.Instances.Where(RoomMount))){
+            var t=Child(part.Name,AirshipAsset.V(part.Position));
+            t.localRotation=Quaternion.LookRotation(AirshipAsset.V(part.Up),AirshipAsset.V(part.Normal));
+            if(furnished && R14Interior.Art.Value.Switch.TryGetValue(part.Name,out var mount)){
+                t.localPosition=AirshipAsset.V(mount.Position);
+                t.localRotation=Quaternion.LookRotation(AirshipAsset.V(mount.Up),AirshipAsset.V(mount.Normal));
+            }
+            if(part.Scale!=1f)t.localScale=Vector3.one*part.Scale;
+            bool refinished=artKit.Has(part.Mesh);
+            t.gameObject.AddComponent<MeshFilter>().sharedMesh=refinished?artKit.Mesh(part.Mesh):meshes[part.Mesh];
+            var renderer=t.gameObject.AddComponent<MeshRenderer>();
+            renderer.sharedMaterial=refinished?artKit.Surface:finish;
+            if(part.Action is "controls.horn" or "controls.searchlight"){
+                var cap=artKit.Add(t,part.Name+" cap",part.Mesh+" cap").transform;
+                if(part.Action=="controls.horn")hornCap=cap;else searchlightCap=cap;
+            }
+            var print=artKit.Print(part.Mesh);
+            if(print!=null){
+                var label=new GameObject("R4 printed plate").transform;
+                label.SetParent(t,false);
+                var decal=geometry(print);
+                decal.UploadMeshData(true);
+                label.gameObject.AddComponent<MeshFilter>().sharedMesh=decal;
+                var drawing=label.gameObject.AddComponent<MeshRenderer>();
+                drawing.sharedMaterial=finish;
+                drawing.shadowCastingMode=ShadowCastingMode.Off;
+            }
+            R4RoomLighting.MarkFixture(t,part.Role);
+            if(part.Action.Length>0){
+                var pick=t.gameObject.AddComponent<BoxCollider>();
+                pick.isTrigger=true;
+                pick.size=AirshipAsset.V(part.Pick);
+                pick.center=new Vector3(0,pick.size.y*.5f,0);
+                register(pick,part.Action);
+            }
+            if(part.Role=="collision"){
+                if(!refinished)renderer.sharedMaterial=warning;
+                lens=renderer;
+            }else if(part.Role=="searchlight.lens"){
+                renderer.sharedMaterial=searchlightGlass;
+                searchlightLenses.Add(renderer);
+            }else if(part.Role=="temperature"){
+                fluid=t;
+            }else if(part.Role.StartsWith("switch.",StringComparison.Ordinal)){
+                var c=circuits[Channel(part.Role.Substring(7))];
+                c.Rocker=t;c.Rest=t.localRotation;
+            }else if(lampMaterials.TryGetValue(part.Mesh,out var surface)){
+                var c=circuits[Channel(part.Role.Substring(6))];
+                renderer.sharedMaterial=surface;
+                c.Fixture.Add(renderer);
+                if(part.Role.StartsWith("globe.",StringComparison.Ordinal))c.Globes.Add(renderer);
+            }
+        }
+        column=fluid??throw new InvalidDataException("R4 thermometer column missing");
+        collision=new R4LampDisplay(lens??throw new InvalidDataException("R4 collision lens missing"),"warning.collision",warningFinishes,
+            useTexturedGrey:artKit.Has("collision annunciator lens"));
+        Light AddLight(List<Light> sources,string name,Vector3 point,float radius,float intensity,Color color,
+            Vector3 direction=default,float outer=0,float inner=0,bool castsShadows=true,bool publicRoom=false){
+            var mounting=Child(name,point);
+            var light=mounting.gameObject.AddComponent<Light>();
+            light.enabled=false;
+            light.type=outer>0 ? LightType.Spot : LightType.Point;
+            if(outer>0){
+                mounting.localRotation=Quaternion.LookRotation(direction,Mathf.Abs(direction.y)>.98f?Vector3.forward:Vector3.up);
+                light.spotAngle=outer;
+                light.innerSpotAngle=inner;
+            }
+            light.color=color;
+            light.range=radius;
+            light.intensity=intensity;
+            light.renderMode=LightRenderMode.ForcePixel;
+            light.shadows=castsShadows?LightShadows.Soft:LightShadows.None;
+            if(outer==0 && castsShadows){
+                // Grazing point-light shadows on the cabin walls need enough
+                // cubemap depth precision to avoid rows of false self-shadow.
+                light.shadowNearPlane=.20f;
+                light.shadowBias=.10f;
+                light.shadowNormalBias=.40f;
+                light.shadowResolution=LightShadowResolution.High;
+            }else{
+                light.shadowNearPlane=.06f;
+                light.shadowBias=.025f;
+                light.shadowNormalBias=.10f;
+            }
+            if(publicRoom && R4RoomLighting.CanPartition)light.cullingMask&=~(1<<R4RoomLighting.Layer);
+            sources.Add(light);
+            return light;
+        }
+        var warmWhite=new Color(1f,.82f,.62f);
+        foreach(var item in pack.Lamps){
+            var c=circuits[Channel(item.Channel)];
+            var position=AirshipAsset.V(item.Position);
+            bool privateRoom=item.Channel is "bedroom" or "bathroom";
+            if(privateRoom){
+                // The diffuse glass lights the top of the walls as well as
+                // the floor. A smaller shadow contribution gives furnishings
+                // contact without stamping the cone of a downlight on the wall.
+                AddLight(c.Sources,item.Name+" opal light",position,2.05f,item.Intensity*.23f,
+                    warmWhite,castsShadows:false);
+                AddLight(c.Sources,item.Name+" room light",position,item.Radius,item.Intensity*.86f,warmWhite);
+            }else AddLight(c.Sources,item.Name,position,item.Radius,item.Intensity,warmWhite,publicRoom:item.Channel=="hall");
+            foreach(var bounce in item.Bounces){
+                AddLight(c.Sources,item.Channel+" reflected light "+bounce.Name,AirshipAsset.V(bounce.Position),
+                    bounce.Radius,bounce.Intensity,new Color(1f,.77f,.54f),castsShadows:false,publicRoom:item.Channel=="hall");
+            }
+        }
+        // Ground illumination for every room goes through its actual aperture.
+        // The lamps still shade the cockpit, fixtures and furnishings normally.
+        int ground=LayerMask.GetMask(new Il2CppStringArray(new[]{"Ground","GroundNoNavmesh"}));
+        foreach(var circuit in circuits)
+            foreach(var lamp in circuit.Sources)lamp.cullingMask&=~ground;
+        foreach(var spot in artKit.Spots)
+            AddLight(searchlights,spot.Name+" searchlight",AirshipAsset.V(spot.Position),spot.Radius,spot.Intensity,
+                new Color(1f,.87f,.70f),AirshipAsset.V(spot.Direction),spot.Outer,spot.Inner);
+        atmosphere=new R4LightAtmosphere(searchlights,own);
+        highlights=new R4RoomHighlights(root,glazing,pack.Windows,Channel,own,windowSurfaces);
+        Update(false,false,false,false,false,false,float.NaN,0);
+    }
+
+    internal void MoveButtons(bool horn,bool searchlight,float dt)
+    {
+        static void Move(Transform cap,bool held,float step,ref float travel,ref bool finishPress){
+            if(held && travel==0)finishPress=true;
+            float next=Mathf.MoveTowards(travel,held||finishPress?1:0,step);
+            if(next>=1)finishPress=false;
+            if(next!=travel)cap.localPosition=Vector3.down*(next*.008f);
+            travel=next;
+        }
+        Move(hornCap,horn,dt*18f,ref hornTravel,ref finishHornPress);
+        float next=Mathf.MoveTowards(searchlightTravel,searchlight?1f:0f,dt*18f);
+        if(next!=searchlightTravel)searchlightCap.localPosition=Vector3.down*(next*.008f);
+        searchlightTravel=next;
+    }
+
+    internal void ReleaseWindowGlow()=>highlights.Dispose();
+    internal static IEnumerable<(int Circuit,Vector3 Position)> EntranceLights()
+    {
+        foreach(var lamp in art.Value.Lamps)
+            foreach(var bounce in lamp.Bounces)
+                if(bounce.Name is "helm return" or "boiler workface")
+                    yield return (1<<Channel(lamp.Channel),AirshipAsset.V(bounce.Position));
+    }
+
+    internal void DrawWindowGround(Camera view,AirshipAsset ship)=>highlights.PrepareGround(view,ship);
+    internal bool DrawWindowGlow(Il2Cpp.CameraGlobalRT rig,RenderTexture target)=>highlights.Prepare(rig,target);
+    internal void FinishWindowGlow(Il2Cpp.CameraGlobalRT rig,RenderTexture? scene)=>highlights.Finish(rig,scene);
+
+    internal void UpdateAtmosphere(Camera? view,float daylight,float weather,Func<Collider?,bool> outside)
+    {
+        if(searchlightsOn==true)atmosphere.Update(view,daylight,weather,outside);
+        highlights.Update(daylight);
+    }
+
+    void SetLight(int index,bool on)
+    {
+        var c=circuits[index];
+        if(c.State==on)return;
+        c.State=on;
+        highlights.SetPower(index,on);
+        foreach(var light in c.Sources)light.enabled=on;
+        foreach(var globe in c.Globes)globe.sharedMaterial=on ? litGlass : glass;
+        // The light is inside the diffuser. Let light leave its own fitting,
+        // while ceilings, doors, bulkheads and furnishings still cast shadows.
+        foreach(var surface in c.Fixture)
+            surface.shadowCastingMode=on ? ShadowCastingMode.Off : ShadowCastingMode.On;
+        c.Rocker.localRotation=c.Rest*Quaternion.AngleAxis(on ? -15f : 15f,Vector3.right);
+    }
+
+    void SetSearchlights(bool on)
+    {
+        if(searchlightsOn==on)return;
+        if(searchlightsOn==null){
+            searchlightTravel=on?1f:0f;
+            searchlightCap.localPosition=Vector3.down*(searchlightTravel*.008f);
+        }
+        searchlightsOn=on;
+        foreach(var light in searchlights)light.enabled=on;
+        foreach(var lens in searchlightLenses)lens.sharedMaterial=on ? litSearchlightGlass : searchlightGlass;
+        if(!on)atmosphere.Clear();
+    }
+
+    internal void Update(bool cockpitLight,bool hallLight,bool bedroomLight,bool bathroomLight,bool corridorLight,bool searchlights,
+        float cabinCelsius,float collisionWarning)
+    {
+        SetLight(0,cockpitLight);
+        SetLight(1,hallLight);
+        SetLight(2,bedroomLight);
+        SetLight(3,bathroomLight);
+        SetLight(4,corridorLight);
+        SetSearchlights(searchlights);
+        float level=float.IsFinite(cabinCelsius) ? Mathf.Clamp01((cabinCelsius+80f)/140f) : 0;
+        if(level!=columnFraction){
+            columnFraction=level;
+            column.localScale=new Vector3(1,1,level);
+        }
+        collision.Update(collisionWarning,Time.time);
+    }
+}

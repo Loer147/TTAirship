@@ -1,0 +1,199 @@
+{
+  "actions": [
+    {
+      "slot": "01-01",
+      "assets": [
+        "outer_door_open"
+      ]
+    },
+    {
+      "slot": "01-02",
+      "assets": [
+        "outer_door_close"
+      ]
+    },
+    {
+      "slot": "03-01",
+      "assets": [
+        "ladder_deploy"
+      ]
+    },
+    {
+      "slot": "03-02",
+      "assets": [
+        "ladder_retract"
+      ]
+    },
+    {
+      "slot": "06-01",
+      "assets": [
+        "bedroom_door_open"
+      ]
+    },
+    {
+      "slot": "06-02",
+      "assets": [
+        "bedroom_door_close"
+      ]
+    },
+    {
+      "slot": "07-01",
+      "assets": [
+        "bathroom_door_open"
+      ]
+    },
+    {
+      "slot": "07-02",
+      "assets": [
+        "bathroom_door_close"
+      ]
+    },
+    {
+      "slot": "09-01",
+      "assets": [
+        "throttle_tick"
+      ],
+      "steps": 20
+    },
+    {
+      "slot": "10-01",
+      "assets": [
+        "safe_dial"
+      ]
+    },
+    {
+      "slot": "12-01",
+      "assets": [
+        "safe_dial"
+      ],
+      "steps": 20
+    },
+    {
+      "slot": "13-01",
+      "assets": [
+        "safe_dial"
+      ]
+    },
+    {
+      "slot": "14-01",
+      "assets": [
+        "propeller_run"
+      ]
+    },
+    {
+      "slot": "15-01",
+      "assets": [
+        "firebox_open"
+      ]
+    },
+    {
+      "slot": "15-02",
+      "assets": [
+        "firebox_close"
+      ]
+    },
+    {
+      "slot": "17-01",
+      "assets": [
+        "fill_lid_open"
+      ]
+    },
+    {
+      "slot": "17-02",
+      "assets": [
+        "water_pour"
+      ]
+    },
+    {
+      "slot": "17-03",
+      "assets": [
+        "fill_lid_close"
+      ]
+    },
+    {
+      "slot": "18-01",
+      "assets": [
+        "valve_crank"
+      ]
+    },
+    {
+      "slot": "19-01",
+      "assets": [
+        "relief_attack",
+        "relief_sustain",
+        "relief_tail"
+      ]
+    },
+    {
+      "slot": "21-01",
+      "assets": [
+        "engine_run"
+      ]
+    }
+  ],
+  "assets": {
+    "outer_door_open": {
+      "file": "Audio/outer_door_open.wav"
+    },
+    "outer_door_close": {
+      "file": "Audio/outer_door_close.wav"
+    },
+    "ladder_deploy": {
+      "file": "Audio/ladder_deploy.wav"
+    },
+    "ladder_retract": {
+      "file": "Audio/ladder_retract.wav"
+    },
+    "bedroom_door_open": {
+      "file": "Audio/bedroom_door_open.wav"
+    },
+    "bedroom_door_close": {
+      "file": "Audio/bedroom_door_close.wav"
+    },
+    "bathroom_door_open": {
+      "file": "Audio/bathroom_door_open.wav"
+    },
+    "bathroom_door_close": {
+      "file": "Audio/bathroom_door_close.wav"
+    },
+    "throttle_tick": {
+      "file": "Audio/throttle_tick.wav"
+    },
+    "safe_dial": {
+      "file": "Audio/safe_dial.wav"
+    },
+    "propeller_run": {
+      "file": "Audio/propeller_run.wav"
+    },
+    "firebox_open": {
+      "file": "Audio/firebox_open.wav"
+    },
+    "firebox_close": {
+      "file": "Audio/firebox_close.wav"
+    },
+    "fill_lid_open": {
+      "file": "Audio/fill_lid_open.wav"
+    },
+    "water_pour": {
+      "file": "Audio/water_pour.wav"
+    },
+    "fill_lid_close": {
+      "file": "Audio/fill_lid_close.wav"
+    },
+    "valve_crank": {
+      "file": "Audio/valve_crank.wav"
+    },
+    "relief_attack": {
+      "file": "Audio/relief_attack.wav"
+    },
+    "relief_sustain": {
+      "file": "Audio/relief_sustain.wav"
+    },
+    "relief_tail": {
+      "file": "Audio/relief_tail.wav"
+    },
+    "engine_run": {
+      "file": "Audio/engine_run.wav"
+    }
+  }
+}

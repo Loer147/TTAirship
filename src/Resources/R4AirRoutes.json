@@ -1,0 +1,1406 @@
+[
+  {
+    "Id": "hub-airfield",
+    "Scene": "AirfieldRegion",
+    "Destination": "HubRegion",
+    "Name": "中转通道",
+    "ArrivalSpawn": "HubExitPoint",
+    "Anchor": [
+      521.316,
+      275.3144,
+      -1259.8363
+    ],
+    "Gate": [
+      467.3691,
+      270.2414,
+      -1249.1251
+    ],
+    "Outward": [
+      0.9809,
+      0,
+      -0.1947
+    ],
+    "MinRootY": 258.241,
+    "ApproachY": 332.103,
+    "SourceTarget": "HubRegion",
+    "SourceSpawn": "AirfieldExitPoint"
+  },
+  {
+    "Id": "timberwolf-ash",
+    "Scene": "AshCanyonRegion",
+    "Destination": "CrashMountainRegion",
+    "Name": "林狼雪岭",
+    "ArrivalSpawn": "TWMExitPoint1",
+    "Anchor": [
+      784.42,
+      90.75,
+      -911.63
+    ],
+    "Gate": [
+      827.2316,
+      59.9322,
+      -877.1023
+    ],
+    "Outward": [
+      -0.7784,
+      0,
+      -0.6278
+    ],
+    "MinRootY": 47.932,
+    "ApproachY": 159.899,
+    "SourceTarget": "CrashMountainRegion",
+    "SourceSpawn": "CrashMountainEnterPoint2"
+  },
+  {
+    "Id": "timberwolf-ash-cave",
+    "Scene": "AshCanyonRegion",
+    "Destination": "CrashMountainRegion",
+    "Name": "林狼雪岭",
+    "ArrivalSpawn": "AshCaveAExitPoint2",
+    "Anchor": [
+      -244.3509,
+      78.05,
+      -874.0083
+    ],
+    "Gate": [
+      -238.5565,
+      73.7571,
+      -819.3144
+    ],
+    "Outward": [
+      -0.1054,
+      0,
+      -0.9944
+    ],
+    "MinRootY": 61.757,
+    "ApproachY": 135.655,
+    "SourceTarget": "AshCaveA",
+    "SourceSpawn": "AshCaveAEnterPoint2"
+  },
+  {
+    "Id": "blackrock-prison",
+    "Scene": "BlackrockPrisonSurvivalZone",
+    "Destination": "BlackrockRegion",
+    "Name": "黑岩地区",
+    "ArrivalSpawn": "BlackrockPrisonEnterPoint1",
+    "Anchor": [
+      -186.124,
+      226.642,
+      5.857
+    ],
+    "Gate": [
+      -183.3541,
+      224.7688,
+      60.7872
+    ],
+    "Outward": [
+      -0.0504,
+      0,
+      -0.9987
+    ],
+    "MinRootY": 212.769,
+    "ApproachY": 260.567,
+    "SourceTarget": "BlackrockRegion",
+    "SourceSpawn": "PrisonGateExitPoint1"
+  },
+  {
+    "Id": "blackrock-prison",
+    "Scene": "BlackrockRegion",
+    "Destination": "BlackrockPrisonSurvivalZone",
+    "Name": "黑岩监狱庭院",
+    "ArrivalSpawn": "PrisonGateExitPoint1",
+    "Anchor": [
+      -186.3288,
+      226.778,
+      5.7015
+    ],
+    "Gate": [
+      -133.3899,
+      223.7617,
+      20.6168
+    ],
+    "Outward": [
+      -0.9625,
+      0,
+      -0.2712
+    ],
+    "MinRootY": 211.762,
+    "ApproachY": 256.778,
+    "SourceTarget": "BlackrockPrisonSurvivalZone",
+    "SourceSpawn": "BlackrockPrisonEnterPoint1"
+  },
+  {
+    "Id": "blackrock-timberwolf",
+    "Scene": "BlackrockRegion",
+    "Destination": "CrashMountainRegion",
+    "Name": "林狼雪岭",
+    "ArrivalSpawn": "BlackrockCaveExitPoint2",
+    "Anchor": [
+      694.4565,
+      267.55,
+      -302.3428
+    ],
+    "Gate": [
+      642.4016,
+      229.7739,
+      -284.5864
+    ],
+    "Outward": [
+      0.9465,
+      0,
+      -0.3228
+    ],
+    "MinRootY": 217.774,
+    "ApproachY": 297.55,
+    "SourceTarget": "BlackrockCaveA",
+    "SourceSpawn": "BlackrockCaveEnterPoint2"
+  },
+  {
+    "Id": "north-blackrock",
+    "Scene": "BlackrockRegion",
+    "Destination": "BlackrockTransitionZone",
+    "Name": "守山人山隘北侧",
+    "ArrivalSpawn": "BlackrockTransitionExitPoint",
+    "Anchor": [
+      -344.7749,
+      150.7,
+      -982.5617
+    ],
+    "Gate": [
+      -338.4809,
+      139.2254,
+      -927.923
+    ],
+    "Outward": [
+      -0.1144,
+      0,
+      -0.9934
+    ],
+    "MinRootY": 127.225,
+    "ApproachY": 180.7,
+    "SourceTarget": "BlackrockTransitionZone",
+    "SourceSpawn": "BlackrockExitPoint"
+  },
+  {
+    "Id": "north-blackrock",
+    "Scene": "BlackrockTransitionZone",
+    "Destination": "BlackrockRegion",
+    "Name": "黑岩地区",
+    "ArrivalSpawn": "BlackrockExitPoint",
+    "Anchor": [
+      86.4122,
+      256.13,
+      -82.1691
+    ],
+    "Gate": [
+      139.0449,
+      252.5407,
+      -66.2067
+    ],
+    "Outward": [
+      -0.957,
+      0,
+      -0.2902
+    ],
+    "MinRootY": 240.541,
+    "ApproachY": 298.319,
+    "SourceTarget": "BlackrockRegion",
+    "SourceSpawn": "BlackrockTransitionExitPoint"
+  },
+  {
+    "Id": "south-north",
+    "Scene": "BlackrockTransitionZone",
+    "Destination": "CanyonRoadTransitionZone",
+    "Name": "守山人山隘南侧",
+    "ArrivalSpawn": "CanyonCave_ExitPoint2",
+    "Anchor": [
+      742.75,
+      292.09,
+      410.9574
+    ],
+    "Gate": [
+      797.2646,
+      281.2281,
+      418.2479
+    ],
+    "Outward": [
+      -0.9912,
+      0,
+      -0.1326
+    ],
+    "MinRootY": 269.228,
+    "ApproachY": 330.211,
+    "SourceTarget": "CanyonRoadCave",
+    "SourceSpawn": "CanyonRoadCaveEnter2"
+  },
+  {
+    "Id": "marsh-inlet",
+    "Scene": "CanneryRegion",
+    "Destination": "MarshRegion",
+    "Name": "孤寂沼地",
+    "ArrivalSpawn": "MarshRegionExitPoint",
+    "Anchor": [
+      -250.8174,
+      124.74,
+      914.1294
+    ],
+    "Gate": [
+      -242.2951,
+      114.3039,
+      859.7937
+    ],
+    "Outward": [
+      -0.155,
+      0,
+      0.9879
+    ],
+    "MinRootY": 102.304,
+    "ApproachY": 256.902,
+    "SourceTarget": "CanneryMarshTransitionCave",
+    "SourceSpawn": "CanneryRegionExitPoint"
+  },
+  {
+    "Id": "ravine-inlet",
+    "Scene": "CanneryRegion",
+    "Destination": "RavineTransitionZone",
+    "Name": "峡谷",
+    "ArrivalSpawn": "RavineExitPoint",
+    "Anchor": [
+      223.8766,
+      360.1,
+      979.7706
+    ],
+    "Gate": [
+      220.153,
+      319.5443,
+      924.8968
+    ],
+    "Outward": [
+      0.0677,
+      0,
+      0.9977
+    ],
+    "MinRootY": 307.544,
+    "ApproachY": 390.1,
+    "SourceTarget": "RavineTransitionZone",
+    "SourceSpawn": "CanneryRegionExitPoint"
+  },
+  {
+    "Id": "south-north",
+    "Scene": "CanyonRoadTransitionZone",
+    "Destination": "BlackrockTransitionZone",
+    "Name": "守山人山隘北侧",
+    "ArrivalSpawn": "CanyonCave_ExitPoint1",
+    "Anchor": [
+      451.6843,
+      70.3,
+      178.8432
+    ],
+    "Gate": [
+      411.4667,
+      54.8845,
+      141.3259
+    ],
+    "Outward": [
+      0.7312,
+      0,
+      0.6821
+    ],
+    "MinRootY": 42.884,
+    "ApproachY": 100.3,
+    "SourceTarget": "CanyonRoadCave",
+    "SourceSpawn": "CanyonRoadCaveEnter1"
+  },
+  {
+    "Id": "valley-south",
+    "Scene": "CanyonRoadTransitionZone",
+    "Destination": "RuralRegion",
+    "Name": "怡人山谷",
+    "ArrivalSpawn": "CanyonRoadEnterPoint1",
+    "Anchor": [
+      461.2638,
+      62.83,
+      769.5831
+    ],
+    "Gate": [
+      486.8404,
+      58.4979,
+      720.8919
+    ],
+    "Outward": [
+      -0.465,
+      0,
+      0.8853
+    ],
+    "MinRootY": 46.498,
+    "ApproachY": 101.682,
+    "SourceTarget": "RuralRegion",
+    "SourceSpawn": "CanyonRoadExitPoint"
+  },
+  {
+    "Id": "coast-highway",
+    "Scene": "CoastalRegion",
+    "Destination": "HighwayTransitionZone",
+    "Name": "崩坏公路",
+    "ArrivalSpawn": "HighwayTransitionExitPoint",
+    "Anchor": [
+      714.5124,
+      36.4,
+      -521.1524
+    ],
+    "Gate": [
+      750.7856,
+      56.1165,
+      -479.8093
+    ],
+    "Outward": [
+      -0.6595,
+      0,
+      -0.7517
+    ],
+    "MinRootY": 44.116,
+    "ApproachY": 208.799,
+    "SourceTarget": "HighwayTransitionZone",
+    "SourceSpawn": "CoastalRegionExitPoint"
+  },
+  {
+    "Id": "coast-mine-valley",
+    "Scene": "CoastalRegion",
+    "Destination": "RuralRegion",
+    "Name": "怡人山谷",
+    "ArrivalSpawn": "MineExitPoint",
+    "Anchor": [
+      -37.3462,
+      176.7043,
+      1342.6822
+    ],
+    "Gate": [
+      -23.203,
+      179.0847,
+      1289.5317
+    ],
+    "Outward": [
+      -0.2571,
+      0,
+      0.9664
+    ],
+    "MinRootY": 167.085,
+    "ApproachY": 226.441,
+    "SourceTarget": "MineTransitionZone",
+    "SourceSpawn": "CoastalExitPoint"
+  },
+  {
+    "Id": "ravine-coast",
+    "Scene": "CoastalRegion",
+    "Destination": "RavineTransitionZone",
+    "Name": "峡谷",
+    "ArrivalSpawn": "RavineExitPoint",
+    "Anchor": [
+      -1179.2023,
+      210.1763,
+      1203.2527
+    ],
+    "Gate": [
+      -1124.4115,
+      204.0946,
+      1208.0463
+    ],
+    "Outward": [
+      -0.9962,
+      0,
+      -0.0872
+    ],
+    "MinRootY": 192.095,
+    "ApproachY": 279.784,
+    "SourceTarget": "RavineTransitionZone",
+    "SourceSpawn": "CoastalRegionExitPoint"
+  },
+  {
+    "Id": "blackrock-timberwolf",
+    "Scene": "CrashMountainRegion",
+    "Destination": "BlackrockRegion",
+    "Name": "黑岩地区",
+    "ArrivalSpawn": "BlackrockCaveExitPoint1",
+    "Anchor": [
+      181.1236,
+      316.3,
+      1410.8704
+    ],
+    "Gate": [
+      224.9782,
+      313.3946,
+      1377.6773
+    ],
+    "Outward": [
+      -0.7974,
+      0,
+      0.6035
+    ],
+    "MinRootY": 301.395,
+    "ApproachY": 361.935,
+    "SourceTarget": "BlackrockCaveA",
+    "SourceSpawn": "BlackrockCaveEnterPoint1"
+  },
+  {
+    "Id": "timberwolf-ash",
+    "Scene": "CrashMountainRegion",
+    "Destination": "AshCanyonRegion",
+    "Name": "灰烬峡谷",
+    "ArrivalSpawn": "CrashMountainEnterPoint2",
+    "Anchor": [
+      1848.89,
+      65.26,
+      711.06
+    ],
+    "Gate": [
+      1794.7243,
+      67.6138,
+      720.6033
+    ],
+    "Outward": [
+      0.9848,
+      0,
+      -0.1735
+    ],
+    "MinRootY": 55.614,
+    "ApproachY": 236.549,
+    "SourceTarget": "AshCanyonRegion",
+    "SourceSpawn": "TWMExitPoint1"
+  },
+  {
+    "Id": "timberwolf-ash-cave",
+    "Scene": "CrashMountainRegion",
+    "Destination": "AshCanyonRegion",
+    "Name": "灰烬峡谷",
+    "ArrivalSpawn": "AshCaveAExitPoint1",
+    "Anchor": [
+      1745.4301,
+      210.0,
+      1555.56
+    ],
+    "Gate": [
+      1701.6791,
+      197.8515,
+      1588.8895
+    ],
+    "Outward": [
+      0.7955,
+      0,
+      -0.606
+    ],
+    "MinRootY": 185.851,
+    "ApproachY": 240.0,
+    "SourceTarget": "AshCaveA",
+    "SourceSpawn": "AshCaveAEnterPoint1"
+  },
+  {
+    "Id": "valley-timberwolf",
+    "Scene": "CrashMountainRegion",
+    "Destination": "RuralRegion",
+    "Name": "怡人山谷",
+    "ArrivalSpawn": "CrashMountainEnterPoint",
+    "Anchor": [
+      191.0023,
+      233.08,
+      305.789
+    ],
+    "Gate": [
+      205.1467,
+      221.015,
+      252.6389
+    ],
+    "Outward": [
+      -0.2572,
+      0,
+      0.9664
+    ],
+    "MinRootY": 209.015,
+    "ApproachY": 302.698,
+    "SourceTarget": "RuralRegion",
+    "SourceSpawn": "CrashMountainExitPoint"
+  },
+  {
+    "Id": "lake-dam-river",
+    "Scene": "DamRiverTransitionZoneB",
+    "Destination": "LakeRegion",
+    "Name": "神秘湖",
+    "ArrivalSpawn": "DamRiverEnterPoint2",
+    "Anchor": [
+      557.2985,
+      94.3565,
+      251.6275
+    ],
+    "Gate": [
+      523.9967,
+      33.3456,
+      295.3995
+    ],
+    "Outward": [
+      0.6055,
+      0,
+      -0.7959
+    ],
+    "MinRootY": 21.346,
+    "ApproachY": 125.828,
+    "SourceTarget": "DamTransitionZone",
+    "SourceSpawn": "DamWindowEnterPoint"
+  },
+  {
+    "Id": "river-valley",
+    "Scene": "DamRiverTransitionZoneB",
+    "Destination": "RuralRegion",
+    "Name": "怡人山谷",
+    "ArrivalSpawn": "DamRiverEnterPoint1",
+    "Anchor": [
+      777.1423,
+      17.3242,
+      664.7781
+    ],
+    "Gate": [
+      728.0581,
+      5.6043,
+      639.9639
+    ],
+    "Outward": [
+      0.8924,
+      0,
+      0.4512
+    ],
+    "MinRootY": -6.396,
+    "ApproachY": 126.042,
+    "SourceTarget": "DamCaveTransitionZone",
+    "SourceSpawn": "DamCaveEnterPoint2"
+  },
+  {
+    "Id": "coast-highway",
+    "Scene": "HighwayTransitionZone",
+    "Destination": "CoastalRegion",
+    "Name": "沿海公路",
+    "ArrivalSpawn": "CoastalRegionExitPoint",
+    "Anchor": [
+      55.1555,
+      60.09,
+      453.71
+    ],
+    "Gate": [
+      93.4494,
+      60.6098,
+      493.1888
+    ],
+    "Outward": [
+      -0.6963,
+      0,
+      -0.7178
+    ],
+    "MinRootY": 48.61,
+    "ApproachY": 104.984,
+    "SourceTarget": "CoastalRegion",
+    "SourceSpawn": "HighwayTransitionExitPoint"
+  },
+  {
+    "Id": "highway-point",
+    "Scene": "HighwayTransitionZone",
+    "Destination": "WhalingStationRegion",
+    "Name": "荒芜据点",
+    "ArrivalSpawn": "HighwayMineExitPoint",
+    "Anchor": [
+      654.4398,
+      74.78,
+      515.038
+    ],
+    "Gate": [
+      602.6695,
+      70.4978,
+      496.4682
+    ],
+    "Outward": [
+      0.9413,
+      0,
+      0.3376
+    ],
+    "MinRootY": 58.498,
+    "ApproachY": 134.16,
+    "SourceTarget": "HighwayMineTransitionZone",
+    "SourceSpawn": "HighwayTransitionExitPoint"
+  },
+  {
+    "Id": "branch-hub",
+    "Scene": "HubRegion",
+    "Destination": "LongRailTransitionZone",
+    "Name": "远境支路",
+    "ArrivalSpawn": "LongTransitionExitPoint",
+    "Anchor": [
+      177.6147,
+      254.13,
+      -407.8954
+    ],
+    "Gate": [
+      168.3488,
+      249.6658,
+      -353.6815
+    ],
+    "Outward": [
+      0.1685,
+      0,
+      -0.9857
+    ],
+    "MinRootY": 237.666,
+    "ApproachY": 311.967,
+    "SourceTarget": "LongRailTransitionZone",
+    "SourceSpawn": "HubExitPoint"
+  },
+  {
+    "Id": "hub-airfield",
+    "Scene": "HubRegion",
+    "Destination": "AirfieldRegion",
+    "Name": "废弃机场",
+    "ArrivalSpawn": "AirfieldExitPoint",
+    "Anchor": [
+      -250.2547,
+      337.6327,
+      153.1899
+    ],
+    "Gate": [
+      -195.4151,
+      306.6012,
+      157.3874
+    ],
+    "Outward": [
+      -0.9971,
+      0,
+      -0.0763
+    ],
+    "MinRootY": 294.601,
+    "ApproachY": 376.446,
+    "SourceTarget": "AirfieldRegion",
+    "SourceSpawn": "HubExitPoint"
+  },
+  {
+    "Id": "hub-mine",
+    "Scene": "HubRegion",
+    "Destination": "MiningRegion",
+    "Name": "污染区",
+    "ArrivalSpawn": "MiningExitPoint",
+    "Anchor": [
+      231.1581,
+      258.9564,
+      714.1477
+    ],
+    "Gate": [
+      227.6754,
+      257.625,
+      659.2581
+    ],
+    "Outward": [
+      0.0633,
+      0,
+      0.998
+    ],
+    "MinRootY": 245.625,
+    "ApproachY": 303.47,
+    "SourceTarget": "MiningRegion",
+    "SourceSpawn": "HubExitPoint"
+  },
+  {
+    "Id": "hub-pass",
+    "Scene": "HubRegion",
+    "Destination": "MountainPassRegion",
+    "Name": "破碎山道",
+    "ArrivalSpawn": "PassExitPoint",
+    "Anchor": [
+      -440.7041,
+      421.2385,
+      718.821
+    ],
+    "Gate": [
+      -394.6951,
+      400.2319,
+      688.6851
+    ],
+    "Outward": [
+      -0.8365,
+      0,
+      0.5479
+    ],
+    "MinRootY": 388.232,
+    "ApproachY": 487.338,
+    "SourceTarget": "MountainPassRegion",
+    "SourceSpawn": "HubExitPoint"
+  },
+  {
+    "Id": "lake-dam-river",
+    "Scene": "LakeRegion",
+    "Destination": "DamRiverTransitionZoneB",
+    "Name": "蜿蜒河流",
+    "ArrivalSpawn": "DamAExitPoint",
+    "Anchor": [
+      1676.8452,
+      43.0033,
+      1386.4947
+    ],
+    "Gate": [
+      1667.5196,
+      34.3222,
+      1332.291
+    ],
+    "Outward": [
+      0.1696,
+      0,
+      0.9855
+    ],
+    "MinRootY": 22.322,
+    "ApproachY": 79.581,
+    "SourceTarget": "Dam",
+    "SourceSpawn": "DamInteriorEnterPoint"
+  },
+  {
+    "Id": "lake-marsh",
+    "Scene": "LakeRegion",
+    "Destination": "MarshRegion",
+    "Name": "孤寂沼地",
+    "ArrivalSpawn": "MarshExitPoint",
+    "Anchor": [
+      766.1759,
+      45.1709,
+      -152.1068
+    ],
+    "Gate": [
+      748.7204,
+      33.9255,
+      -99.9503
+    ],
+    "Outward": [
+      0.3174,
+      0,
+      -0.9483
+    ],
+    "MinRootY": 21.926,
+    "ApproachY": 84.007,
+    "SourceTarget": "MarshRegion",
+    "SourceSpawn": "LakeRegionExitPoint"
+  },
+  {
+    "Id": "lake-milton",
+    "Scene": "LakeRegion",
+    "Destination": "MountainTownRegion",
+    "Name": "山间小镇",
+    "ArrivalSpawn": "MountainTownCaveBExitPoint",
+    "Anchor": [
+      139.3372,
+      42.3552,
+      -95.9509
+    ],
+    "Gate": [
+      136.7741,
+      15.2177,
+      -41.0107
+    ],
+    "Outward": [
+      0.0466,
+      0,
+      -0.9989
+    ],
+    "MinRootY": 3.218,
+    "ApproachY": 72.355,
+    "SourceTarget": "MountainTownCaveB",
+    "SourceSpawn": "MountainTownCaveBEnterPoint2"
+  },
+  {
+    "Id": "lake-ravine",
+    "Scene": "LakeRegion",
+    "Destination": "RavineTransitionZone",
+    "Name": "峡谷",
+    "ArrivalSpawn": "RavineExitPoint",
+    "Anchor": [
+      1798.1206,
+      45.1709,
+      1296.4923
+    ],
+    "Gate": [
+      1750.8798,
+      37.0994,
+      1268.3265
+    ],
+    "Outward": [
+      0.8589,
+      0,
+      0.5121
+    ],
+    "MinRootY": 25.099,
+    "ApproachY": 90.782,
+    "SourceTarget": "RavineTransitionZone",
+    "SourceSpawn": "LakeRegionExitPoint"
+  },
+  {
+    "Id": "branch-hub",
+    "Scene": "LongRailTransitionZone",
+    "Destination": "HubRegion",
+    "Name": "中转通道",
+    "ArrivalSpawn": "HubExitPoint",
+    "Anchor": [
+      -178.7009,
+      4.3,
+      1237.1589
+    ],
+    "Gate": [
+      -149.2678,
+      0.2546,
+      1190.6971
+    ],
+    "Outward": [
+      -0.5351,
+      0,
+      0.8448
+    ],
+    "MinRootY": -11.745,
+    "ApproachY": 34.3,
+    "SourceTarget": "HubRegion",
+    "SourceSpawn": "LongTransitionExitPoint"
+  },
+  {
+    "Id": "rail-branch",
+    "Scene": "LongRailTransitionZone",
+    "Destination": "TracksRegion",
+    "Name": "断开的铁路",
+    "ArrivalSpawn": "TracksExitPoint",
+    "Anchor": [
+      92.0381,
+      4.3,
+      -578.91
+    ],
+    "Gate": [
+      39.68,
+      0.2546,
+      -562.0687
+    ],
+    "Outward": [
+      0.952,
+      0,
+      -0.3062
+    ],
+    "MinRootY": -11.745,
+    "ApproachY": 34.3,
+    "SourceTarget": "TracksRegion",
+    "SourceSpawn": "DLCExitPoint"
+  },
+  {
+    "Id": "lake-marsh",
+    "Scene": "MarshRegion",
+    "Destination": "LakeRegion",
+    "Name": "神秘湖",
+    "ArrivalSpawn": "LakeRegionExitPoint",
+    "Anchor": [
+      1773.2708,
+      -130.14,
+      1102.3714
+    ],
+    "Gate": [
+      1718.401,
+      -131.6069,
+      1106.1541
+    ],
+    "Outward": [
+      0.9976,
+      0,
+      -0.0688
+    ],
+    "MinRootY": -143.607,
+    "ApproachY": -81.709,
+    "SourceTarget": "LakeRegion",
+    "SourceSpawn": "MarshExitPoint"
+  },
+  {
+    "Id": "marsh-inlet",
+    "Scene": "MarshRegion",
+    "Destination": "CanneryRegion",
+    "Name": "荒凉水湾",
+    "ArrivalSpawn": "CanneryRegionExitPoint",
+    "Anchor": [
+      1403.7768,
+      -88.99,
+      -2.3236
+    ],
+    "Gate": [
+      1395.915,
+      -97.7008,
+      52.1116
+    ],
+    "Outward": [
+      0.1429,
+      0,
+      -0.9897
+    ],
+    "MinRootY": -109.701,
+    "ApproachY": -43.835,
+    "SourceTarget": "CanneryMarshTransitionCave",
+    "SourceSpawn": "MarshRegionExitPoint"
+  },
+  {
+    "Id": "marsh-milton",
+    "Scene": "MarshRegion",
+    "Destination": "MountainTownRegion",
+    "Name": "山间小镇",
+    "ArrivalSpawn": "MiltonRegionExitPoint",
+    "Anchor": [
+      277.4605,
+      0.56,
+      1576.6484
+    ],
+    "Gate": [
+      235.9069,
+      -30.5601,
+      1540.6166
+    ],
+    "Outward": [
+      0.7555,
+      0,
+      0.6551
+    ],
+    "MinRootY": -42.56,
+    "ApproachY": 30.56,
+    "SourceTarget": "MountainTownRegion",
+    "SourceSpawn": "MarshMTExitPoint"
+  },
+  {
+    "Id": "marsh-rail",
+    "Scene": "MarshRegion",
+    "Destination": "TracksRegion",
+    "Name": "断开的铁路",
+    "ArrivalSpawn": "TracksExitPoint",
+    "Anchor": [
+      -88.6731,
+      -126.5434,
+      843.8002
+    ],
+    "Gate": [
+      -33.6731,
+      -131.6679,
+      843.7668
+    ],
+    "Outward": [
+      -1.0,
+      0,
+      0.0006
+    ],
+    "MinRootY": -143.668,
+    "ApproachY": -72.248,
+    "SourceTarget": "TracksRegion",
+    "SourceSpawn": "MarshExitPoint"
+  },
+  {
+    "Id": "hub-mine",
+    "Scene": "MiningRegion",
+    "Destination": "HubRegion",
+    "Name": "中转通道",
+    "ArrivalSpawn": "HubExitPoint",
+    "Anchor": [
+      902.7671,
+      286.6143,
+      -949.3462
+    ],
+    "Gate": [
+      848.3563,
+      277.8968,
+      -941.3176
+    ],
+    "Outward": [
+      0.9893,
+      0,
+      -0.146
+    ],
+    "MinRootY": 265.897,
+    "ApproachY": 320.477,
+    "SourceTarget": "HubRegion",
+    "SourceSpawn": "MiningExitPoint"
+  },
+  {
+    "Id": "hub-pass",
+    "Scene": "MountainPassRegion",
+    "Destination": "HubRegion",
+    "Name": "中转通道",
+    "ArrivalSpawn": "HubExitPoint",
+    "Anchor": [
+      394.8211,
+      121.1124,
+      1433.6079
+    ],
+    "Gate": [
+      410.5064,
+      107.3496,
+      1380.8919
+    ],
+    "Outward": [
+      -0.2852,
+      0,
+      0.9585
+    ],
+    "MinRootY": 95.35,
+    "ApproachY": 151.112,
+    "SourceTarget": "HubRegion",
+    "SourceSpawn": "PassExitPoint"
+  },
+  {
+    "Id": "lake-milton",
+    "Scene": "MountainTownRegion",
+    "Destination": "LakeRegion",
+    "Name": "神秘湖",
+    "ArrivalSpawn": "MountainTownCaveBExitPoint3",
+    "Anchor": [
+      1785.0375,
+      356.8552,
+      994.4334
+    ],
+    "Gate": [
+      1730.7834,
+      351.0239,
+      1003.4605
+    ],
+    "Outward": [
+      0.9864,
+      0,
+      -0.1641
+    ],
+    "MinRootY": 339.024,
+    "ApproachY": 474.456,
+    "SourceTarget": "MountainTownCaveB",
+    "SourceSpawn": "MountainTownCaveBEnterPoint3"
+  },
+  {
+    "Id": "marsh-milton",
+    "Scene": "MountainTownRegion",
+    "Destination": "MarshRegion",
+    "Name": "孤寂沼地",
+    "ArrivalSpawn": "MarshMTExitPoint",
+    "Anchor": [
+      396.1623,
+      14.43,
+      308.7402
+    ],
+    "Gate": [
+      428.6023,
+      5.0,
+      353.1546
+    ],
+    "Outward": [
+      -0.5898,
+      0,
+      -0.8075
+    ],
+    "MinRootY": -7.0,
+    "ApproachY": 73.672,
+    "SourceTarget": "MarshRegion",
+    "SourceSpawn": "MiltonRegionExitPoint"
+  },
+  {
+    "Id": "milton-valley",
+    "Scene": "MountainTownRegion",
+    "Destination": "RiverValleyRegion",
+    "Name": "寂静河谷",
+    "ArrivalSpawn": "RVTransitionExitPoint1",
+    "Anchor": [
+      1288.5366,
+      395.288,
+      2362.2572
+    ],
+    "Gate": [
+      1276.6614,
+      378.9941,
+      2308.5545
+    ],
+    "Outward": [
+      0.2159,
+      0,
+      0.9764
+    ],
+    "MinRootY": 366.994,
+    "ApproachY": 425.288,
+    "SourceTarget": "RiverValleyTransitionCave",
+    "SourceSpawn": "RVTRansitionEnterPoint1"
+  },
+  {
+    "Id": "lake-ravine",
+    "Scene": "RavineTransitionZone",
+    "Destination": "LakeRegion",
+    "Name": "神秘湖",
+    "ArrivalSpawn": "LakeRegionExitPoint",
+    "Anchor": [
+      -1188.2328,
+      142.04,
+      -112.3284
+    ],
+    "Gate": [
+      -1133.8655,
+      135.0627,
+      -120.6471
+    ],
+    "Outward": [
+      -0.9885,
+      0,
+      0.1512
+    ],
+    "MinRootY": 123.063,
+    "ApproachY": 179.62,
+    "SourceTarget": "LakeRegion",
+    "SourceSpawn": "RavineExitPoint"
+  },
+  {
+    "Id": "ravine-coast",
+    "Scene": "RavineTransitionZone",
+    "Destination": "CoastalRegion",
+    "Name": "沿海公路",
+    "ArrivalSpawn": "CoastalRegionExitPoint",
+    "Anchor": [
+      183.3556,
+      136.0,
+      -108.1799
+    ],
+    "Gate": [
+      133.5087,
+      134.4279,
+      -84.9359
+    ],
+    "Outward": [
+      0.9063,
+      0,
+      -0.4226
+    ],
+    "MinRootY": 122.428,
+    "ApproachY": 187.149,
+    "SourceTarget": "CoastalRegion",
+    "SourceSpawn": "RavineExitPoint"
+  },
+  {
+    "Id": "ravine-inlet",
+    "Scene": "RavineTransitionZone",
+    "Destination": "CanneryRegion",
+    "Name": "荒凉水湾",
+    "ArrivalSpawn": "CanneryRegionExitPoint",
+    "Anchor": [
+      -431.8757,
+      23.6,
+      -203.9563
+    ],
+    "Gate": [
+      -466.1861,
+      18.2012,
+      -160.9703
+    ],
+    "Outward": [
+      0.6238,
+      0,
+      -0.7816
+    ],
+    "MinRootY": 6.201,
+    "ApproachY": 169.402,
+    "SourceTarget": "CanneryRegion",
+    "SourceSpawn": "RavineExitPoint"
+  },
+  {
+    "Id": "milton-valley",
+    "Scene": "RiverValleyRegion",
+    "Destination": "MountainTownRegion",
+    "Name": "山间小镇",
+    "ArrivalSpawn": "RVTransitionExitPoint2",
+    "Anchor": [
+      463.43,
+      239.39,
+      223.54
+    ],
+    "Gate": [
+      471.3802,
+      218.366,
+      277.9624
+    ],
+    "Outward": [
+      -0.1445,
+      0,
+      -0.9895
+    ],
+    "MinRootY": 206.366,
+    "ApproachY": 328.752,
+    "SourceTarget": "RiverValleyTransitionCave",
+    "SourceSpawn": "RVTRansitionEnterPoint2"
+  },
+  {
+    "Id": "coast-mine-valley",
+    "Scene": "RuralRegion",
+    "Destination": "CoastalRegion",
+    "Name": "沿海公路",
+    "ArrivalSpawn": "MineExitPoint",
+    "Anchor": [
+      2649.8789,
+      199.5,
+      2767.9755
+    ],
+    "Gate": [
+      2609.6545,
+      159.2761,
+      2730.4656
+    ],
+    "Outward": [
+      0.7314,
+      0,
+      0.682
+    ],
+    "MinRootY": 147.276,
+    "ApproachY": 230.812,
+    "SourceTarget": "MineTransitionZone",
+    "SourceSpawn": "RuralExitPoint"
+  },
+  {
+    "Id": "river-valley",
+    "Scene": "RuralRegion",
+    "Destination": "DamRiverTransitionZoneB",
+    "Name": "蜿蜒河流",
+    "ArrivalSpawn": "DamCaveExitPoint",
+    "Anchor": [
+      2684.0911,
+      153.31,
+      693.0292
+    ],
+    "Gate": [
+      2630.9158,
+      128.666,
+      707.0786
+    ],
+    "Outward": [
+      0.9668,
+      0,
+      -0.2554
+    ],
+    "MinRootY": 116.666,
+    "ApproachY": 183.539,
+    "SourceTarget": "DamCaveTransitionZone",
+    "SourceSpawn": "DamCaveEnterPoint1"
+  },
+  {
+    "Id": "valley-south",
+    "Scene": "RuralRegion",
+    "Destination": "CanyonRoadTransitionZone",
+    "Name": "守山人山隘南侧",
+    "ArrivalSpawn": "CanyonRoadExitPoint",
+    "Anchor": [
+      1513.2556,
+      56.35,
+      57.8465
+    ],
+    "Gate": [
+      1564.457,
+      44.1603,
+      77.9319
+    ],
+    "Outward": [
+      -0.9309,
+      0,
+      -0.3652
+    ],
+    "MinRootY": 32.16,
+    "ApproachY": 206.855,
+    "SourceTarget": "CanyonRoadTransitionZone",
+    "SourceSpawn": "CanyonRoadEnterPoint1"
+  },
+  {
+    "Id": "valley-timberwolf",
+    "Scene": "RuralRegion",
+    "Destination": "CrashMountainRegion",
+    "Name": "林狼雪岭",
+    "ArrivalSpawn": "CrashMountainExitPoint",
+    "Anchor": [
+      161.4327,
+      283.4,
+      2511.1402
+    ],
+    "Gate": [
+      204.2997,
+      270.7602,
+      2476.6813
+    ],
+    "Outward": [
+      -0.7794,
+      0,
+      0.6265
+    ],
+    "MinRootY": 258.76,
+    "ApproachY": 318.034,
+    "SourceTarget": "CrashMountainRegion",
+    "SourceSpawn": "CrashMountainEnterPoint"
+  },
+  {
+    "Id": "marsh-rail",
+    "Scene": "TracksRegion",
+    "Destination": "MarshRegion",
+    "Name": "孤寂沼地",
+    "ArrivalSpawn": "MarshExitPoint",
+    "Anchor": [
+      668.5995,
+      241.2,
+      1670.0246
+    ],
+    "Gate": [
+      668.1513,
+      233.7906,
+      1615.0264
+    ],
+    "Outward": [
+      0.0082,
+      0,
+      1.0
+    ],
+    "MinRootY": 221.791,
+    "ApproachY": 295.316,
+    "SourceTarget": "MarshRegion",
+    "SourceSpawn": "TracksExitPoint"
+  },
+  {
+    "Id": "rail-branch",
+    "Scene": "TracksRegion",
+    "Destination": "LongRailTransitionZone",
+    "Name": "远境支路",
+    "ArrivalSpawn": "DLCExitPoint",
+    "Anchor": [
+      798.3818,
+      241.2,
+      195.5636
+    ],
+    "Gate": [
+      794.3797,
+      238.6125,
+      250.4178
+    ],
+    "Outward": [
+      0.0728,
+      0,
+      -0.9973
+    ],
+    "MinRootY": 226.613,
+    "ApproachY": 277.615,
+    "SourceTarget": "LongRailTransitionZone",
+    "SourceSpawn": "TracksExitPoint"
+  },
+  {
+    "Id": "highway-point",
+    "Scene": "WhalingStationRegion",
+    "Destination": "HighwayTransitionZone",
+    "Name": "崩坏公路",
+    "ArrivalSpawn": "HighwayMineExitPoint",
+    "Anchor": [
+      93.5708,
+      81.9,
+      1090.8622
+    ],
+    "Gate": [
+      143.9689,
+      35.0047,
+      1068.8389
+    ],
+    "Outward": [
+      -0.9163,
+      0,
+      0.4004
+    ],
+    "MinRootY": 23.005,
+    "ApproachY": 113.0,
+    "SourceTarget": "HighwayMineTransitionZone",
+    "SourceSpawn": "WhalingExitPoint"
+  }
+]

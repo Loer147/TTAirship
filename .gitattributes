@@ -1,0 +1,10 @@
+* text=auto
+*.cs text
+*.csproj text
+*.json text
+*.md text
+*.txt text
+*.bin binary
+*.bundle binary
+*.gz binary
+*.wav binary

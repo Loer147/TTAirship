@@ -1,0 +1,62 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework><PlatformTarget>x64</PlatformTarget>
+    <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
+    <Version>1.1.0</Version><AssemblyName>TTAirship</AssemblyName><Deterministic>true</Deterministic>
+    <GameInterop>$(GameRoot)/MelonLoader/Il2CppAssemblies</GameInterop>
+    <ModSettingsAssembly>$(GameRoot)/Mods/ModSettings.dll</ModSettingsAssembly>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Resources/R14Interior.json.gz" LogicalName="TTAirship.R14Interior.json.gz"/>
+    <EmbeddedResource Include="Resources/R4RoomPlaques.zh.bc1.gz" LogicalName="TTAirship.R4RoomPlaques.zh.bc1.gz" WithCulture="false"/>
+    <EmbeddedResource Include="Resources/R4AirRoutes.json" LogicalName="TTAirship.R4AirRoutes.json"/>
+    <Reference Include="Il2CppTLD.Addressables"><HintPath>$(GameInterop)/Il2CppTLD.Addressables.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Il2CppTLD.OptionalContent"><HintPath>$(GameInterop)/Il2CppTLD.OptionalContent.dll</HintPath><Private>false</Private></Reference>
+    <EmbeddedResource Include="Resources/R4Rig.json" LogicalName="TTAirship.R4Rig.json"/>
+    <EmbeddedResource Include="Resources/sound-map.json" LogicalName="TTAirship.sound-map.json"/>
+    <EmbeddedResource Include="Audio/*.wav" LogicalName="TTAirship.Audio.%(Filename)%(Extension)"/>
+    <EmbeddedResource Include="Resources/R4Markings.bin" LogicalName="TTAirship.R4Markings.bin"/>
+    <EmbeddedResource Include="Resources/R4EnglishPrints.bin" LogicalName="TTAirship.R4EnglishPrints.bin"/>
+    <EmbeddedResource Include="Resources/R4CockpitHardware.bin" LogicalName="TTAirship.R4CockpitHardware.bin"/>
+    <EmbeddedResource Include="Resources/R4CabinWindows.bin" LogicalName="TTAirship.R4CabinWindows.bin"/>
+    <EmbeddedResource Include="Resources/R4WindowBloom.bundle" LogicalName="TTAirship.R4WindowBloom.bundle"/>
+    <EmbeddedResource Include="Resources/R4WindowTransmission.bin" LogicalName="TTAirship.R4WindowTransmission.bin"/>
+    <EmbeddedResource Include="Resources/R4WindscreenTransmission.bin" LogicalName="TTAirship.R4WindscreenTransmission.bin"/>
+    <EmbeddedResource Include="Resources/R4CabinFixtures.bin" LogicalName="TTAirship.R4CabinFixtures.bin"/>
+    <EmbeddedResource Include="Resources/R4Refinished.bin" LogicalName="TTAirship.R4Refinished.bin"/>
+    <EmbeddedResource Include="Resources/R4EquipmentSpecular.bundle" LogicalName="TTAirship.R4EquipmentSpecular.bundle"/>
+    <EmbeddedResource Include="Resources/R4CabinFog.bundle" LogicalName="TTAirship.R4CabinFog.bundle"/>
+    <EmbeddedResource Include="Resources/R4Navigation.bin" LogicalName="TTAirship.R4Navigation.bin"/>
+    <EmbeddedResource Include="Resources/R4NavigationObjects.bin" LogicalName="TTAirship.R4NavigationObjects.bin"/>
+    <Reference Include="Il2CppTLD.IntBackedUnit"><HintPath>$(GameInterop)/Il2CppTLD.IntBackedUnit.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Il2CppAK.Wwise.Unity.API.WwiseTypes"><HintPath>$(GameInterop)/Il2CppAK.Wwise.Unity.API.WwiseTypes.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Il2CppAK.Wwise.Unity.API"><HintPath>$(GameInterop)/Il2CppAK.Wwise.Unity.API.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Unity.Addressables"><HintPath>$(GameInterop)/Unity.Addressables.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Unity.ResourceManager"><HintPath>$(GameInterop)/Unity.ResourceManager.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.AnimationModule"><HintPath>$(GameInterop)/UnityEngine.AnimationModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.AudioModule"><HintPath>$(GameInterop)/UnityEngine.AudioModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.AssetBundleModule"><HintPath>$(GameInterop)/UnityEngine.AssetBundleModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.ImageConversionModule"><HintPath>$(GameInterop)/UnityEngine.ImageConversionModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.UI"><HintPath>$(GameInterop)/UnityEngine.UI.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Il2CppTLD.SaveState"><HintPath>$(GameInterop)/Il2CppTLD.SaveState.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Il2CppTLD.Encryption"><HintPath>$(GameInterop)/Il2CppTLD.Encryption.dll</HintPath><Private>false</Private></Reference>
+    <EmbeddedResource Include="Resources/R4Geometry.json.gz" LogicalName="TTAirship.R4Geometry.json.gz" />
+    <EmbeddedResource Include="Resources/R4Materials.bin" LogicalName="TTAirship.R4Materials.bin" />
+    <Reference Include="Assembly-CSharp"><HintPath>$(GameInterop)/Assembly-CSharp.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Il2CppTLD.PDID"><HintPath>$(GameInterop)/Il2CppTLD.PDID.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Il2Cppmscorlib"><HintPath>$(GameInterop)/Il2Cppmscorlib.dll</HintPath><Private>false</Private><Aliases>Il2Cpp</Aliases></Reference>
+    <Reference Include="MelonLoader"><HintPath>$(GameRoot)/MelonLoader/net6/MelonLoader.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="ModSettings"><HintPath>$(ModSettingsAssembly)</HintPath><Private>false</Private></Reference>
+    <Reference Include="0Harmony"><HintPath>$(GameRoot)/MelonLoader/net6/0Harmony.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Il2CppInterop.Runtime"><HintPath>$(GameRoot)/MelonLoader/net6/Il2CppInterop.Runtime.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.CoreModule"><HintPath>$(GameInterop)/UnityEngine.CoreModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.PhysicsModule"><HintPath>$(GameInterop)/UnityEngine.PhysicsModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.ParticleSystemModule"><HintPath>$(GameInterop)/UnityEngine.ParticleSystemModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.InputLegacyModule"><HintPath>$(GameInterop)/UnityEngine.InputLegacyModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.IMGUIModule"><HintPath>$(GameInterop)/UnityEngine.IMGUIModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.TextRenderingModule"><HintPath>$(GameInterop)/UnityEngine.TextRenderingModule.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+  <Target Name="CheckGameRoot" BeforeTargets="ResolveReferences" Condition="'$(GameRoot)' == ''">
+    <Error Text="Set GameRoot to your The Long Dark installation directory. See README.md for the build command." />
+  </Target>
+</Project>

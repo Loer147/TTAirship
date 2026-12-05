@@ -1,0 +1,457 @@
+using Il2Cpp;
+using Il2CppTLD.PDID;
+using Il2CppTLD.Placement;
+using UnityEngine;
+using UnityEngine.AddressableAssets;
+using UObject=UnityEngine.Object;
+using static TTAirship.AirshipAsset;
+
+namespace TTAirship;
+
+internal static partial class R14Furnishing
+{
+    const string Marker="TTAirship.R14.";
+    static readonly Dictionary<string,GameObject> prefabs=new(StringComparer.Ordinal);
+    // This base-game decoration supplies the native panel and inventory defaults.
+    const string DecorationDefaultsAddress="75889da1c099f5f418de4621876bde66";
+    const string FlatTelevision="OBJ_Television_Prefab";
+    static bool LegacyTelevision(R4CargoKey key)=>key.InteriorId==50 && key.Kind=="placeable" &&
+        key.Name is "OBJ_OldTelevision_Prefab" or "OBJ_TelevisionB_Prefab";
+    static void UpgradeSavedTelevision(R4CargoPose pose,R4CargoPayload payload)
+    {
+        var key=pose.Key;
+        var layout=R14Interior.Get(key.InteriorId);
+        var data=Utils.DeserializeObject<PlaceableSaveData>(payload.Body);
+        data.m_Addressable=new(layout.Address);
+        data.m_Name=FlatTelevision;
+        var oldRotation=new Quaternion(pose.Rotation[0],pose.Rotation[1],pose.Rotation[2],pose.Rotation[3]);
+        if(key.Name=="OBJ_OldTelevision_Prefab" && pose.OriginalMount &&
+           Vector3.Distance(V(pose.Position),V(layout.Position))<.03f &&
+           Quaternion.Angle(oldRotation,Quaternion.Euler(0,180,0))<1f)oldRotation=Quaternion.identity;
+        var facing=oldRotation*Quaternion.Euler(0,-90,0);
+        pose.Rotation=new[]{facing.x,facing.y,facing.z,facing.w};
+        var scale=payload.Scale;
+        data.m_Scale=new Vector3(scale[2],scale[1],scale[0]);
+        payload.Scale=new[]{scale[2],scale[1],scale[0]};
+        key.Name=FlatTelevision;
+        payload.Body=Utils.SerializeObject(data);
+        payload.Address=layout.Address;
+    }
+    const string MetalBench="INTERACTIVE_WorkBench";
+    const string OldBench="工作区 · 宽型工作台";
+    internal static bool LegacyFurniture(R4CargoKey key,R4CargoPayload payload)=>key.Kind=="placeable" &&
+        (LegacyTelevision(key) || LegacyCrewCase(key) || key.InteriorId==156 && key.Name=="CONTAINER_LockBoxB" || key.InteriorId==19 &&
+        (key.Name==OldBench || key.Name==MetalBench && payload.Scale.Length==3 &&
+         Math.Abs(payload.Scale[0]/payload.Scale[1]-.60827f/.9f)<.01f &&
+         Math.Abs(payload.Scale[2]/payload.Scale[1]-1.34506f/.9f)<.01f));
+
+    internal static void UpgradeFittedPose(R4CargoPose pose)
+    {
+        if(pose.Payload is not {} payload)return;
+        var key=pose.Key;
+        if(LegacyTelevision(key)){UpgradeSavedTelevision(pose,payload);return;}
+        if(LegacyCrewCase(key)){UpgradeCrewCase(pose,payload);return;}
+        var position=V(pose.Position);
+        var rotation=new Quaternion(pose.Rotation[0],pose.Rotation[1],pose.Rotation[2],pose.Rotation[3]);
+        if(key.InteriorId is >=20 and <=23 && pose.OriginalMount && pose.SupportKey is {InteriorId:19,Name:OldBench} support){
+            // The stock iron top sits 1.56 mm below the previous wooden top.
+            pose.Position[1]-=.00156f;
+            support.Name=MetalBench;
+            return;
+        }
+        if(key.InteriorId==25 && pose.OriginalMount){
+            if(Vector3.Distance(position,new Vector3(-3.3208f,0,3.6803f))<.005f &&
+               Quaternion.Angle(rotation,Quaternion.Euler(0,90,0))<1f){
+                pose.Position[0]-=.20f;
+                return;
+            }
+            if(Quaternion.Angle(rotation,Quaternion.Euler(0,-90,0))>=1f)return;
+            var shelf=new Vector3(-3.25f,.2775f,3.52f);
+            var floor=new Vector3(-3.25f,0,3.59f);
+            if(Vector3.Distance(position,shelf)<.035f || Vector3.Distance(position,floor)<.035f){
+                // The cash-drawer handles face local +Z. Rotate their pivot
+                // along with the body so the drawers open towards the stool.
+                pose.Position=new[]{-3.5208f,0f,3.6803f};
+                pose.Rotation=new[]{0f,.70710678f,0f,.70710678f};
+                pose.SupportKey=null;pose.SupportPosition=null;
+            }
+            return;
+        }
+        if(!LegacyFurniture(key,payload))return;
+        bool bench=key.InteriorId==19;
+        var layout=R14Interior.Get(key.InteriorId);
+        var oldScale=V(payload.Scale);
+        // Translate from the previous mesh pivot to its bottom centre, also
+        // when the player has carried the original away from the factory spot.
+        Vector3 size;
+        if(bench){
+            var foot=new Vector3(0,-.7043032f,.0036874f);
+            bool wooden=key.Name==OldBench;
+            var bottom=wooden?position:position+rotation*Vector3.Scale(oldScale,foot);
+            if(!wooden && pose.OriginalMount && Vector3.Distance(bottom,new Vector3(-3.4371f,0,4.07f))<.035f &&
+                Quaternion.Angle(rotation,Quaternion.Euler(0,180,0))<1f){
+                bottom=V(layout.Position);
+                rotation=Quaternion.Euler(0,layout.Yaw,0);
+            }
+            size=Vector3.one*(wooden?oldScale.y*(.9f/.8945f):oldScale.y);
+            position=bottom-rotation*Vector3.Scale(foot,size);
+        }else{
+            var bottom=position+rotation*Vector3.Scale(oldScale,new Vector3(0,0,.0010004f));
+            size=Vector3.Scale(new Vector3(.42f/3.653441f,.19f/1.58536f,.31f/2.86111f),
+                new Vector3(oldScale.x/.76304f,oldScale.y/.74302f,oldScale.z/.68802f));
+            position=bottom-rotation*Vector3.Scale(new Vector3(.0000846f,0,0),size);
+        }
+        var body=Utils.DeserializeObject<PlaceableSaveData>(payload.Body);
+        string name=bench?MetalBench:"CONTAINER_MetalBox";
+        string address=layout.Address;
+        body.m_Name=name;body.m_Addressable=new(address);body.m_Scale=size;
+        var serialized=Utils.SerializeObject(body);
+        if(bench){
+            const string mount="R14_DrawerMount#0/";
+            foreach(var part in payload.Parts.Where(p=>p.Path.StartsWith(mount,StringComparison.Ordinal)))
+                part.Path=part.Path[mount.Length..];
+        }else{
+            RemoveCaseLock(payload,"");
+        }
+        key.Name=name;payload.Address=address;payload.Body=serialized;payload.Scale=new[]{size.x,size.y,size.z};
+        pose.Position=new[]{position.x,position.y,position.z};
+        pose.Rotation=new[]{rotation.x,rotation.y,rotation.z,rotation.w};
+    }
+
+    internal static bool IsOldFittedModel(GameObject go,R4CargoKey key)
+        =>(key.InteriorId==19 && key.Name==MetalBench && go.transform.Find("OBJ_WorkBenchDrawer")==null)
+          || (key.InteriorId==50 && key.Name==FlatTelevision && go.transform.Find("OBJ_Television_LOD0")==null)
+          || (key.InteriorId==90 && go.GetComponentInChildren<WaterSource>(true)?.GetComponent<MeshCollider>()?.sharedMesh?.name
+              !="R14 "+R14Interior.Get(90).Parts[0])
+          || (key.InteriorId==91 && go.transform.Find("OBJ_KitchenCabinetDoorA")!=null)
+          || (key.InteriorId is 142 or 145 or 153 or 156 && go.GetComponent<Lock>()!=null);
+
+    // A native scene load can materialize a saved object before the ship
+    // restores it. Keep its original until the replacement has its inventory.
+    internal static GameObject ReplaceFittedModel(GameObject old,R4CargoPose pose,Vector3 pos,Quaternion rot)
+    {
+        var replacement=Create(pose.Key.InteriorId,pos,rot,false);
+        var original=old.GetComponent<Placeable>();
+        var placement=replacement.GetComponent<Placeable>();
+        try{
+            PlaceableManager.Remove(original);
+            old.SetActive(false);
+            pose.Payload!.ApplyToExisting(replacement,pose.Key,pos,rot);
+        }catch{
+            PlaceableManager.Remove(placement);
+            replacement.SetActive(false);UObject.Destroy(replacement);
+            old.SetActive(true);PlaceableManager.Add(original);PlaceableManager.SetActive(original,true);
+            throw;
+        }
+        // A delayed OnDestroy must not unregister the replacement's GUID.
+        original.m_Guid="";
+        UObject.Destroy(old);
+        return replacement;
+    }
+
+    internal static int LayoutId(GameObject root)
+    {
+        var t=root.transform;
+        for(int i=0;i<t.childCount;i++){
+            string name=t.GetChild(i).name;
+            if(name.StartsWith(Marker,StringComparison.Ordinal) && int.TryParse(name.AsSpan(Marker.Length),out int id))return id;
+        }
+        return 0;
+    }
+    static GameObject Prefab(string guid)
+    {
+        if(prefabs.TryGetValue(guid,out var asset) && asset!=null)return asset;
+        var reference=new AssetReference(guid);
+        var op=reference.LoadAssetAsync<GameObject>();
+        return prefabs[guid]=op.WaitForCompletion()??throw new InvalidDataException("Missing game prefab "+guid);
+    }
+    internal static void PrepareCabin(AirshipAsset hull,SavedShip? saved)
+    {
+        if(!hull.Furnished)return;
+        var parent=hull.Root.transform;
+        var initial=saved==null?R14Interior.NewShipItems(AirshipOptions.StarterTools()):saved.InteriorPending??Array.Empty<int>();
+        foreach(int id in initial){
+            var item=R14Interior.Get(id);
+            Prepare(id,"",V(item.Position),Quaternion.Euler(0,item.Yaw,0));
+        }
+        if(saved?.Cargo is {} cargo)foreach(var row in cargo){
+            if(row?.Valid!=true || row.Key.InteriorId<=0 || row.Payload==null || row.PreferNative || string.IsNullOrEmpty(row.Key.Id))continue;
+            var q=row.Rotation;
+            Prepare(row.Key.InteriorId,row.Key.Id,V(row.Position),new Quaternion(q[0],q[1],q[2],q[3]));
+        }
+        void Prepare(int id,string instance,Vector3 local,Quaternion rotation){
+            if(hull.PreparedFurniture.ContainsKey((id,instance)))return;
+            try{
+                var go=Build(id,parent.TransformPoint(local),parent.rotation*rotation,instance.Length==0,parent);
+                hull.PreparedFurniture.Add((id,instance),go);
+            }catch(Exception ex){MelonLoader.MelonLogger.Warning($"飞艇内装 {id} 将在启用时重试：{ex.Message}");}
+        }
+    }
+    static void SetupDecoration(GameObject go,R14Interior.Item item)=>SetupDecoration(go,
+        item.Native?item.Address:R14Catalog.Address(item.Id),R14FurnitureNames.Key(item.Id),V(item.Size),item.Wall,item.Native);
+
+    internal static void RestoreDecoration(GameObject go,string address,string name,int interiorId)
+    {
+        var item=interiorId>0 && interiorId<=R14Interior.Art.Value.Items.Length?R14Interior.Get(interiorId):null;
+        if(go.GetComponent<DecorationItem>() is {} existing){
+            if(item!=null)SetDecorationName(existing,R14FurnitureNames.Key(interiorId),item.Native);
+            return;
+        }
+        var size=go.GetComponentInChildren<Renderer>()?.bounds.size??Vector3.one;
+        SetupDecoration(go,address,item==null?name:R14FurnitureNames.Key(interiorId),size,false,item?.Native??true);
+        EnableFurnitureInteraction(go);
+    }
+    static void SetDecorationName(DecorationItem deco,string displayKey,bool native)
+    {
+        if(native){
+            if(!string.IsNullOrEmpty(deco.m_DisplayName?.m_LocalizationID))return;
+            var label=deco.GetComponentInChildren<BreakDown>(true)?.m_LocalizedDisplayName;
+            if(!string.IsNullOrEmpty(label?.m_LocalizationID)){deco.m_DisplayName=label;return;}
+        }
+        deco.m_DisplayName=new LocalizedString{m_LocalizationID=displayKey};
+    }
+    static void SetupDecoration(GameObject go,string address,string display,Vector3 size,bool wall,bool native)
+    {
+        if(go.GetComponent<GearItem>()!=null)return;
+        var deco=go.GetComponent<DecorationItem>();
+        if(deco==null){
+            var defaults=Prefab(DecorationDefaultsAddress).GetComponent<DecorationItem>();
+            deco=go.AddComponent<DecorationItem>();
+            deco.m_AllowInInventory=true;
+            deco.m_ActionPicker=defaults.m_ActionPicker;
+            // Vanilla's crate icon is also usable when an authored decoration
+            // has neither its own inventory icon nor an optional icon provider.
+            deco.m_IconReference=new("6b2377a17bd75f04da5ad3fcfef48d35");
+            deco.m_Weight=Il2CppTLD.IntBackedUnit.ItemWeight.FromKilograms(Math.Clamp(size.x*size.y*size.z*2f,.1f,30f));
+            deco.m_PlacementRules=PlaceMeshRules.Default|PlaceMeshRules.IgnoreCloseObjects|
+                (wall?PlaceMeshRules.AllowWallPlacement:PlaceMeshRules.AllowFloorPlacement|PlaceMeshRules.AllowStacking);
+            foreach(var c in go.GetComponentsInChildren<Collider>(true))
+                if(c.gameObject.layer==vp_Layer.Default || c.gameObject.layer==vp_Layer.TerrainObject)c.gameObject.layer=vp_Layer.InteractiveProp;
+            if(go.layer==vp_Layer.Default || go.layer==vp_Layer.TerrainObject)go.layer=vp_Layer.InteractiveProp;
+        }
+        SetDecorationName(deco,display,native);
+        deco.m_DecorationPrefab=new(address);
+        if(go.GetComponent<Placeable>() is {} placed)placed.m_Addressable=new(address);
+    }
+    static void EnableFurnitureInteraction(GameObject go)
+    {
+        var deco=go.GetComponent<DecorationItem>();
+        if(deco==null)return;
+        var breakdown=go.GetComponent<BreakDown>();
+        if(breakdown!=null)breakdown.m_AllowEditModePlacement=true;
+        deco.enabled=true;
+        deco.GatherRenderers();
+        deco.RefreshInteractionSetup();
+    }
+    internal static GameObject Template(int id,Transform library)
+    {
+        var item=R14Interior.Get(id);
+        // Old inventories may still request a former composed furnishing's address.
+        if(id is 19 or 153)return Prefab(item.Address);
+        if(item.Native)throw new InvalidDataException("Native item already has a game address: "+item.Name);
+        var go=string.IsNullOrEmpty(item.Donor)?new GameObject(item.Name):UObject.Instantiate(Prefab(item.Donor),library,false);
+        go.name=item.Name;
+        go.transform.SetParent(library,false);
+        try{
+            // Generic composed containers retain their donor inventory.
+            if(item.Donor.Length>0){
+                foreach(var r in go.GetComponentsInChildren<Renderer>(true))r.enabled=false;
+                foreach(var c in go.GetComponentsInChildren<Collider>(true))c.enabled=false;
+            }
+            go.transform.localPosition=Vector3.zero;go.transform.localRotation=Quaternion.identity;go.transform.localScale=Vector3.one;
+            var mark=new GameObject(Marker+id).transform;
+            mark.SetParent(go.transform,false);
+            var container=go.GetComponentInChildren<Container>(true);
+            // Inactive library templates are skipped by SCPlus's active-child
+            // layer walk. Give their authored hit surfaces the placement layer.
+            if(id==90)FitToilet(mark,item);
+            else if(id==91)FitVanity(go,mark,item);
+            else R14Interior.FitParts(mark,item.Parts,true,c=>c.gameObject.layer=vp_Layer.InteractiveProp,
+                collisionRoot:container==null || container.gameObject==go?go:null);
+            if(go.layer==vp_Layer.Default || go.layer==vp_Layer.TerrainObject)go.layer=vp_Layer.InteractiveProp;
+            if(container!=null && container.gameObject!=go){
+                // Keep the replacement hit surfaces in the container's interaction hierarchy.
+                var surfaces=mark.gameObject.GetComponentsInChildren<MeshCollider>(true);
+                foreach(var c in surfaces)c.transform.SetParent(container.transform,true);
+            }
+            var placement=go.GetComponent<Placeable>()??go.AddComponent<Placeable>();
+            placement.m_Guid="";placement.m_Addressable=new(R14Catalog.Address(id));
+            SetupDecoration(go,item);
+            go.SetActive(true);
+            return go;
+        }catch{UObject.Destroy(go);throw;}
+    }
+    static Bounds ModelBounds(GameObject go)
+    {
+        Bounds total=default;bool first=true;
+        var root=go.transform.worldToLocalMatrix;
+        foreach(var mf in go.GetComponentsInChildren<MeshFilter>(true)){
+            var mr=mf.GetComponent<MeshRenderer>();
+            if(mf.sharedMesh==null || mr==null || !mr.enabled)continue;
+            // The staged hull is inactive. Hidden alternate meshes inside the prefab still stay excluded.
+            var t=mf.transform;
+            while(t!=go.transform && t.gameObject.activeSelf)t=t.parent;
+            if(t!=go.transform)continue;
+            var m=root*mf.transform.localToWorldMatrix;
+            var b=mf.sharedMesh.bounds;
+            for(int n=0;n<8;n++){
+                var p=m.MultiplyPoint3x4(new Vector3((n&1)==0?b.min.x:b.max.x,(n&2)==0?b.min.y:b.max.y,(n&4)==0?b.min.z:b.max.z));
+                if(first){first=false;total=new Bounds(p,Vector3.zero);}else total.Encapsulate(p);
+            }
+        }
+        if(first)throw new InvalidDataException("Native model has no visible mesh: "+go.name);
+        return total;
+    }
+    internal static GameObject Create(int id,Vector3 pos,Quaternion rot,bool firstPlacement,GameObject? prepared=null)
+    {
+        var go=prepared!=null?prepared:Build(id,pos,rot,firstPlacement,null);
+        try{
+            if(prepared!=null){
+                go.transform.SetParent(null,true);
+                if(!firstPlacement)go.transform.SetPositionAndRotation(pos,rot);
+            }
+            go.SetActive(true);
+            if(go.GetComponent<Placeable>() is {} placed){
+                if(string.IsNullOrEmpty(placed.m_Guid))placed.m_Guid=Guid.NewGuid().ToString("D");
+                if(PlaceableManager.GetPlacementState(placed)==PlacementState.Unregistered)PlaceableManager.Add(placed);
+                PlaceableManager.SetActive(placed,true);
+            }
+            if(id==2)foreach(var door in go.GetComponentsInChildren<BrokenDecorationInteraction>(true))
+                door.UpdateState(BrokenDecorationState.Repaired);
+            EnableFurnitureInteraction(go);
+            return go;
+        }catch{go.SetActive(false);UObject.Destroy(go);throw;}
+    }
+    static GameObject Build(int id,Vector3 pos,Quaternion rot,bool firstPlacement,Transform? parent)
+    {
+        var item=R14Interior.Get(id);
+        GameObject? go=null;
+        try{
+            var offset=Vector3.zero;
+            if(item.Native){
+                var prefab=Prefab(item.Address);
+                go=UObject.Instantiate(prefab,pos,rot,parent);
+                go.name=prefab.name;
+                go.SetActive(parent==null);
+                // The optional video mod adds a screen, UI and camera under LOD0.
+                // Only the vanilla TV body determines the fit on the cabinet.
+                var b=id==50
+                    ?go.transform.Find("OBJ_Television_LOD0").GetComponent<MeshFilter>().sharedMesh.bounds
+                    :ModelBounds(go);
+                var size=V(item.Size);
+                var scale=go.transform.localScale;
+                if(id is not (19 or 50)){
+                    scale=new Vector3(size.x/Math.Max(.001f,b.size.x),size.y/Math.Max(.001f,b.size.y),size.z/Math.Max(.001f,b.size.z));
+                    go.transform.localScale=scale;
+                }
+                offset=Vector3.Scale(new Vector3(b.center.x,b.min.y,b.center.z),scale);
+                if(firstPlacement)go.transform.position=pos-rot*offset;
+            }else{
+                go=UObject.Instantiate(R14Catalog.Model(id),pos,rot,parent);
+                go.name=item.Name;
+                if(parent!=null)go.SetActive(false);
+                return go;
+            }
+            var mark=new GameObject(Marker+id).transform;
+            mark.SetParent(go.transform,false);
+            if(item.Native && item.Extra.Length>0){
+                var scale=go.transform.localScale;
+                mark.localScale=new Vector3(1/scale.x,1/scale.y,1/scale.z);
+                mark.localPosition=Vector3.Scale(offset,mark.localScale);
+                R14Interior.FitParts(mark,item.Extra,true);
+            }
+            SetupDecoration(go,item);
+            return go;
+        }catch{
+            if(go!=null){go.SetActive(false);UObject.Destroy(go);}
+            throw;
+        }
+    }
+}
+
+public sealed partial class Mod
+{
+    internal static GameObject? TakePreparedFurniture(int layout,string instance)=>
+        ship!=null && ship.PreparedFurniture.Remove((layout,instance),out var go)?go:null;
+
+    internal static bool IsFittedInteriorRoot(GameObject root)=>deckItems.TryGetValue(root.GetInstanceID(),out var item)
+        && item.Pose.Key.InteriorId>0;
+
+    // Keep the native action picker, placement, cancel and confirm operations.
+    // In cabin edit mode a hit on a mesh or an appliance handle selects its furnishing.
+    static void InteriorUnderCrosshairs(PlayerManager __instance,float __0,ref GameObject __result)
+    {
+        if(!R4CargoSafehouse.EditingCabin || __instance.m_ObjectToPlace!=null || __0<=0)return;
+        Transform hit;
+        if(__result!=null)hit=__result.transform;
+        else{
+            var view=GameManager.GetMainCamera();
+            if(view==null || !Physics.Raycast(view.transform.position,view.transform.forward,out var contact,
+                __0,Physics.DefaultRaycastLayers,QueryTriggerInteraction.Ignore))return;
+            hit=contact.collider.transform;
+        }
+        var owner=DeckOwner(hit);
+        if(owner?.Pose.Key.InteriorId>0 && !owner.Held && !CargoIsStored(owner.Root))
+            __result=owner.Root;
+    }
+
+    static bool MoveInteriorGear(GearItem __instance,ref bool __result)
+    {
+        if(!R4CargoSafehouse.EditingCabin || __instance.m_InPlayerInventory || __instance.m_InsideContainer ||
+           !IsFittedInteriorRoot(__instance.gameObject))return true;
+        var manager=GameManager.GetPlayerManagerComponent();
+        if(manager==null || manager.m_ObjectToPlace!=null)return true;
+        __result=manager.StartPlaceMesh(__instance.gameObject,PlaceMeshFlags.None,
+            PlaceMeshRules.Default|PlaceMeshRules.AllowFloorPlacement|PlaceMeshRules.AllowStacking|PlaceMeshRules.IgnoreCloseObjects);
+        return false;
+    }
+
+    static readonly List<int> pendingInterior=new();
+    static readonly HashSet<int> reportedInterior=new();
+    static float interiorRetry;
+    static void StartInterior(IEnumerable<int> ids)
+    {
+        pendingInterior.Clear();
+        pendingInterior.AddRange(ids.Distinct().OrderBy(id=>R14Interior.Get(id).Position[1]));
+        reportedInterior.Clear();interiorRetry=0;
+    }
+    static int[]? InteriorPending()=>pendingInterior.Count==0?null:pendingInterior.ToArray();
+    static void FitPendingInterior(bool wholeCabin=false)
+    {
+        if(ship?.Furnished!=true || pendingInterior.Count==0 || Time.unscaledTime<interiorRetry)return;
+        var vessel=ship;
+        var hull=vessel.Root.transform;
+        int count=wholeCabin?pendingInterior.Count:Math.Min(6,pendingInterior.Count);
+        var mountedBatch=wholeCabin?new List<DeckItem>(count):null;
+        double deadline=Time.realtimeSinceStartupAsDouble+.002;
+        for(int n=0;n<count;n++){
+            int id=pendingInterior[0];var item=R14Interior.Get(id);
+            GameObject? go=null;
+            try{
+                go=R14Furnishing.Create(id,hull.TransformPoint(V(item.Position)),hull.rotation*Quaternion.Euler(0,item.Yaw,0),true,TakePreparedFurniture(id,""));
+                if(!R4CargoIdentity.TryDescribe(go,true,out var key))throw new InvalidDataException("不能登记艇载身份");
+                key.InteriorId=id;key.BakedPath=key.AssetScene=key.BakedRegion=null;
+                var pose=CargoPose(go,key);pose.OriginalMount=true;
+                var mounted=AttachCargo(go,pose);
+                if(mountedBatch!=null)mountedBatch.Add(mounted);
+                else{Physics.SyncTransforms();MountSupport(mounted);}
+                pendingInterior.RemoveAt(0);
+            }catch(Exception ex){
+                if(go!=null){deckItems.Remove(go.GetInstanceID());go.SetActive(false);UObject.Destroy(go);}
+                pendingInterior.RemoveAt(0);pendingInterior.Add(id);
+                if(reportedInterior.Add(id))MelonLoader.MelonLogger.Warning($"R14 初始内装 {id} {item.Name}: {ex.GetBaseException()}");
+            }
+            if(!wholeCabin && Time.realtimeSinceStartupAsDouble>=deadline)break;
+        }
+        if(mountedBatch is {Count:>0}){
+            Physics.SyncTransforms();
+            foreach(var mounted in mountedBatch)MountSupport(mounted);
+        }
+        if(pendingInterior.Count==0)MelonLoader.MelonLogger.Msg("R14 initial furnishings installed.");
+        else if(pendingInterior.All(reportedInterior.Contains))interiorRetry=Time.unscaledTime+5;
+        void MountSupport(DeckItem mounted){
+            var contact=SupportedCargo(mounted.Root,true);
+            if(contact is {Aboard:true})AssignSupport(mounted,contact.Value);else mounted.Surface=vessel.HullSupport;
+        }
+    }
+}

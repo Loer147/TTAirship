@@ -1,0 +1,387 @@
+extern alias Il2Cpp;
+using HarmonyLib;
+using Il2Cpp;
+using Il2CppTLD.Gameplay;
+using Il2CppTLD.PDID;
+using Il2CppTLD.Placement;
+using MelonLoader;
+using UnityEngine;
+using Native=Il2Cpp::Il2CppSystem.Collections.Generic;
+using static TTAirship.AirshipAsset;
+using PlacementRows=Il2Cpp::Il2CppSystem.Collections.Generic.List<Il2CppTLD.Placement.PlaceableInfoSaveData>;
+
+namespace TTAirship;
+
+public sealed partial class Mod
+{
+    // A source scene can restore authored scenery that isn't in its serialized
+    // gear list. Keep the identity after the ship or its cargo has moved on.
+    static Dictionary<string,List<R4CargoKey>> retiredCargo=new(StringComparer.Ordinal);
+    static readonly Dictionary<string,R4CargoKey> authoredKeys=new(StringComparer.Ordinal);
+    static readonly HashSet<string> cargoProblems=new(StringComparer.Ordinal);
+    static readonly Dictionary<int,GameObject> hiddenCargo=new();
+    static readonly Dictionary<string,GameObject> localShoreDecorations=new(StringComparer.Ordinal);
+    static Dictionary<string,R4CargoPayload> savedCargoMask=new(StringComparer.Ordinal);
+    static float nextRetiredCargoCheck;
+    static string cargoRegion="";
+    static string CargoToken(R4CargoKey k)=>k.Kind+"/"+k.Id;
+
+    static Dictionary<string,List<R4CargoKey>> SnapshotCargoLedger()
+    {
+        if(cargoRegion==GameManager.m_ActiveScene && retiredCargo.TryGetValue(cargoRegion,out var rows))
+            foreach(var key in rows.ToArray()){
+                if(!localShoreDecorations.TryGetValue(CargoToken(key),out var root))continue;
+                if(root==null){ReleaseCargoClaim(key);continue;}
+                if(!CargoInPlayerUse(root) && !CargoIsStored(root))CaptureShoreDecoration(key,root);
+            }
+        return retiredCargo;
+    }
+    static void RestoreCargoLedger(Dictionary<string,List<R4CargoKey>>? saved)
+    {
+        retiredCargo=saved??new(StringComparer.Ordinal);
+        authoredKeys.Clear();
+        foreach(var items in retiredCargo.Values)
+            foreach(var key in items)if(key.BakedPath!=null)authoredKeys[CargoToken(key)]=key;
+        EnterCargoRegion("");
+    }
+    static void EnterCargoRegion(string region)
+    {
+        hiddenCargo.Clear();localShoreDecorations.Clear();savedCargoMask.Clear();cargoProblems.Clear();nextRetiredCargoCheck=0;cargoRegion=region;
+    }
+    static void RecoverAuthoredPath(R4CargoKey key)
+    {
+        if(key.BakedPath==null && authoredKeys.TryGetValue(CargoToken(key),out var original)){
+            key.AssetScene=original.AssetScene;key.BakedRegion=original.BakedRegion;key.BakedPath=original.BakedPath;
+        }
+        if(key.BakedPath!=null)authoredKeys[CargoToken(key)]=key;
+    }
+    static void RememberCargoClaim(R4CargoKey key)
+    {
+        if(key.Id.Length==0 || scene.Length==0)return;
+        RecoverAuthoredPath(key);
+        if(!retiredCargo.TryGetValue(scene,out var list))retiredCargo.Add(scene,list=new());
+        if(key.ScName!=null && key.ScOrigin is {Length:3} at)
+            list.RemoveAll(row=>row.Id!=key.Id && row.Kind==key.Kind && row.ScName==key.ScName &&
+                row.ScNativeScene==key.ScNativeScene && row.ScOrigin is {Length:3} old && (V(at)-V(old)).sqrMagnitude<.0001f);
+        int index=list.FindIndex(x=>x.Id==key.Id && x.Kind==key.Kind);
+        var capture=key.Copy();capture.OriginOnly=false;capture.ShorePosition=null;capture.ShoreDecoration=null;
+        localShoreDecorations.Remove(CargoToken(key));
+        if(index<0)list.Add(capture);else list[index]=capture;
+    }
+    static bool InSourceRegion(string? original,string region)=>original==region ||
+        original?.StartsWith(region+"_",StringComparison.Ordinal)==true;
+    static bool HasSourceHere(R4CargoKey key)=>key.BakedPath!=null && InSourceRegion(key.BakedRegion??key.AssetScene,scene) ||
+        key.ScName!=null && InSourceRegion(key.ScNativeScene,scene);
+    static void ReleaseCargoClaim(R4CargoKey key,GameObject? shore=null)
+    {
+        if(!retiredCargo.TryGetValue(scene,out var list))return;
+        int i=list.FindIndex(x=>x.Id==key.Id && x.Kind==key.Kind);
+        // SCPlus can issue a new ID when loading a legitimate copy on shore.
+        if(i<0 && shore!=null)i=list.FindIndex(x=>MatchesScOrigin(shore,x));
+        if(i<0)return;
+        var claim=list[i];
+        var saveDecoration=shore!=null && CanSaveShoreDecoration(claim);
+        if(!saveDecoration){localShoreDecorations.Remove(CargoToken(claim));claim.ShoreDecoration=null;}
+        if(HasSourceHere(claim) || saveDecoration){
+            claim.OriginOnly=true;
+            claim.ShorePosition=shore!=null && claim.ScName!=null?A(shore.transform.position):null;
+            if(saveDecoration)CaptureShoreDecoration(claim,shore!);
+        }else list.RemoveAt(i);
+        if(list.Count==0)retiredCargo.Remove(scene);
+    }
+    static void ReleaseConfirmedShoreClaim(GameObject candidate)
+    {
+        if(hydratingCargo || !loaded || cargoRegion!=GameManager.m_ActiveScene)return;
+        var root=R4CargoIdentity.Root(candidate);
+        if(root!=null && !deckItems.ContainsKey(root.GetInstanceID()) && !CargoIsStored(root) && R4CargoIdentity.TryReadKeyForRemoval(root,out var key)){
+            hiddenCargo.Remove(root.GetInstanceID());
+            var original=authoredKeys.GetValueOrDefault(CargoToken(key))??key;
+            if(CanSaveShoreDecoration(original) &&
+                (!retiredCargo.TryGetValue(scene,out var rows) || !rows.Exists(r=>r.Id==key.Id && r.Kind==key.Kind)))
+                RememberCargoClaim(original);
+            ReleaseCargoClaim(key,root);
+        }
+    }
+    static bool CanSaveShoreDecoration(R4CargoKey key)=>key.Kind=="decoration" && (key.BakedPath!=null || key.InteriorId>0) && key.ScName==null;
+    static void CaptureShoreDecoration(R4CargoKey key,GameObject root)
+    {
+        localShoreDecorations[CargoToken(key)]=root;
+        try{
+            key.ShoreDecoration=new(){Position=A(root.transform.position),Rotation=CargoArray(root.transform.rotation),
+                Payload=R4CargoPayload.Capture(root,key)};
+        }catch(Exception ex){ReportCargoProblem(key,ex);}
+    }
+    static void RestoreShoreDecoration(R4CargoKey key)
+    {
+        var row=key.ShoreDecoration;
+        if(row==null || localShoreDecorations.ContainsKey(CargoToken(key)))return;
+        var root=PdidTable.GetGameObject(key.Id);
+        if(root!=null){
+            if(root.GetComponent<DecorationItem>() is {} decor && (GameManager.GetInventoryComponent()?.DecorationInInventory(decor)==true ||
+                root.GetComponentInParent<Container>()?.m_DecorationItems?.Contains(decor)==true)){
+                ReleaseCargoClaim(key);return;
+            }
+            if(CargoInPlayerUse(root) || CargoIsStored(root) || deckItems.ContainsKey(root.GetInstanceID()))return;
+        }
+        hydratingCargo=true;
+        try{
+            var pos=V(row.Position);var rot=CargoRotation(row.Rotation);
+            if(root==null)root=row.Payload.Restore(key,pos,rot);
+            else row.Payload.ApplyToExisting(root,key,pos,rot);
+            localShoreDecorations[CargoToken(key)]=root;
+        }catch(Exception ex){ReportCargoProblem(key,ex);}
+        finally{hydratingCargo=false;}
+    }
+    static void ReleaseCarriedSource(GameObject root)
+    {
+        if(hydratingCargo || !loaded || cargoRegion!=GameManager.m_ActiveScene ||
+            !retiredCargo.TryGetValue(scene,out var list) || !R4CargoIdentity.TryReadKeyForRemoval(root,out var key))return;
+        var claim=list.Find(c=>c.Id==key.Id && c.Kind==key.Kind || MatchesScOrigin(root,c));
+        if(claim!=null)ReleaseCargoClaim(claim);
+    }
+    static bool IsGearInDeckSlot(GameObject root)
+    {
+        var gear=root.GetComponent<GearItem>();
+        if(gear==null)return false;
+        foreach(var item in deckItems.Values){
+            if(item.Root==null || item.Root==root)continue;
+            if(NestedCargoGear(item.Root).Any(nested=>nested==gear))return true;
+        }
+        return false;
+    }
+    internal static void ReportCargoProblem(R4CargoKey key,Exception ex)
+    {
+        if(cargoProblems.Add(CargoToken(key)+"/"+ex.Message))
+            MelonLogger.Warning($"飞艇货物 {key.Name}（{key.Id}）暂未完成收存或恢复：{ex.Message}");
+    }
+    static bool ReadyToTravelWithCargo(SavedShip snapshot,out string why)
+    {
+        why="";
+        if(pendingPlacement!=null || settlingCargo.Values.Any(i=>NearCargoDeck(i.Root)) ||
+           looseProps.Values.Any(i=>NearCargoDeck(i.Root)) || deckItems.Values.Any(i=>i.Held) || optionalCargo.Count!=0){
+            why=L10n.Pick("正在等艇上物品摆放完成。","Waiting for items aboard the airship to finish being placed.");return false;
+        }
+        if(deckItems.Values.Any(i=>!i.CurrentPayload) || snapshot.Cargo.Any(row=>row.Payload==null || row.PreferNative)){
+            why=L10n.Pick("正在恢复或保存艇上物资。","Airship cargo is being restored or saved.");return false;
+        }
+        return true;
+    }
+    static IEnumerable<GameObject> AuthoredCargo(R4CargoKey key,bool includeDeck)
+    {
+        if(key.BakedPath==null && key.ScName==null)yield break;
+        var items=DecorationItem.s_DecorationItems;
+        IEnumerable<GameObject> Candidates(){
+            if(items!=null)foreach(var item in items)if(item!=null)yield return item.gameObject;
+            // SCPlus keeps the authored original in its list while inactive;
+            // it can already have left the native active decorations registry.
+            if(key.ScName!=null && scList?.GetValue(null) is System.Collections.IList list)
+                foreach(var entry in list)if(entry is Component c && c!=null)yield return c.gameObject;
+        }
+        var seen=new HashSet<int>();
+        foreach(var root in Candidates()){
+            if(!seen.Add(root.GetInstanceID()))continue;
+            var item=root.GetComponent<DecorationItem>();
+            if(item==null || (item.name!=key.Name && item.name!=key.Name+"(Clone)") || CargoInPlayerUse(root))continue;
+            if(!includeDeck && deckItems.ContainsKey(root.GetInstanceID()))continue;
+            if(GameManager.GetInventoryComponent()?.DecorationInInventory(item)==true ||
+                root.GetComponentInParent<Container>()?.m_DecorationItems?.Contains(item)==true)continue;
+            bool baked=key.BakedPath!=null && key.AssetScene==root.scene.name &&
+                R4CargoIdentity.BakedPath(root.transform)==key.BakedPath;
+            bool sc=MatchesScOrigin(root,key);
+            if(!baked && !sc)continue;
+            var id=ObjectGuid.MaybeGetGuidFromGameObject(root);
+            // The authored SCPlus copy can receive a fresh PDID on each visit.
+            if(!string.IsNullOrEmpty(id) && id!=key.Id && !sc)continue;
+            yield return root;
+        }
+    }
+    static GameObject? FindAuthoredCargo(R4CargoKey key)
+    {
+        var matches=AuthoredCargo(key,true).Take(2).ToArray();
+        return matches.Length==1?matches[0]:null;
+    }
+    static void RetireNativeCopy(GameObject? root)
+    {
+        if(root==null || !root.activeInHierarchy || deckItems.ContainsKey(root.GetInstanceID()) ||
+            CargoInPlayerUse(root) || CargoIsStored(root) || R4CargoIdentity.Root(root)!=root)return;
+        hiddenCargo[root.GetInstanceID()]=root;
+        root.SetActive(false);
+    }
+    static void TickRetiredCargo()
+    {
+        if(cargoRegion!=GameManager.m_ActiveScene || Time.unscaledTime<nextRetiredCargoCheck ||
+            !retiredCargo.TryGetValue(cargoRegion,out var list))return;
+        nextRetiredCargoCheck=Time.unscaledTime+3;
+        var pending=new HashSet<string>(missingCargo.Select(p=>CargoToken(p.Key)));
+        foreach(var key in list.ToArray()){
+            if(pending.Contains(CargoToken(key)))continue;
+            RestoreShoreDecoration(key);
+            if(!key.OriginOnly)RetireNativeCopy(R4CargoIdentity.TryFindSaved(key));
+            var copies=AuthoredCargo(key,false).Where(root=>root.activeInHierarchy).ToArray();
+            GameObject? scShore=null;
+            if(key.OriginOnly && key.ScName!=null && key.ShorePosition is {Length:3} shore){
+                // SCPlus normally creates a fresh instance. A non-pickupable
+                // fixture instead moves the native original to the saved pose.
+                scShore=copies.Where(root=>MatchesScOrigin(root,key) && (IsScInstance(root) ||
+                    (root.transform.position-V(shore)).sqrMagnitude<=.035f*.035f))
+                    .OrderByDescending(IsScInstance).ThenByDescending(root=>R4CargoIdentity.NativeId(root)==key.Id)
+                    .ThenBy(root=>(root.transform.position-V(shore)).sqrMagnitude).FirstOrDefault();
+            }
+            foreach(var root in copies){
+                if(key.OriginOnly){
+                    if(MatchesScOrigin(root,key)){
+                        if(root==scShore)continue;
+                    }else if(!string.IsNullOrEmpty(ObjectGuid.MaybeGetGuidFromGameObject(root)))continue;
+                }
+                RetireNativeCopy(root);
+            }
+        }
+    }
+
+    static void InstallCargoOwnership(HarmonyLib.Harmony harmony)
+    {
+        void Scope(Type type,string method,string before){
+            var target=AccessTools.Method(type,method,Type.EmptyTypes)??throw new MissingMethodException(type.FullName,method);
+            harmony.Patch(target,new HarmonyMethod(typeof(Mod),before),finalizer:new HarmonyMethod(typeof(Mod),nameof(EndCargoMask)));
+        }
+        Scope(typeof(GearManager),nameof(GearManager.Serialize),nameof(MaskShipGear));
+        Scope(typeof(ContainerManager),nameof(ContainerManager.Serialize),nameof(MaskShipContainers));
+        Scope(typeof(CustomSpawnedItemManager),nameof(CustomSpawnedItemManager.SerializeAll),nameof(MaskShipBoxes));
+        Scope(typeof(DecorationItem),nameof(DecorationItem.SerializeAll),nameof(MaskShipDecorations));
+        Scope(typeof(FireManager),nameof(FireManager.Serialize),nameof(MaskShipFires));
+        Scope(typeof(CuringStorage),nameof(CuringStorage.SerializeAllCuringStorage),nameof(MaskShipCures));
+        Scope(typeof(FramedPhoto),nameof(FramedPhoto.SerializeFramedPhotos),nameof(MaskShipPhotos));
+        Scope(typeof(OpenCloseManager),nameof(OpenCloseManager.SerializeAll),nameof(MaskShipDoors));
+        Scope(typeof(WaterSourceManager),nameof(WaterSourceManager.Serialize),nameof(MaskShipWater));
+        Scope(typeof(BreakDown),nameof(BreakDown.SerializeAll),nameof(MaskShipBreakdown));
+        Scope(typeof(HarvestableManager),nameof(HarvestableManager.SerializeAll),nameof(MaskShipHarvest));
+        Scope(typeof(BrokenDecorationInteraction),nameof(BrokenDecorationInteraction.SerializeAll),nameof(MaskShipRepairs));
+        // In 2.60 the global pass selects only PlacementState.OnPlayer.
+        harmony.Patch(AccessTools.Method(typeof(PlaceableManager),nameof(PlaceableManager.SerializeScenePlacements)),
+            postfix:new HarmonyMethod(typeof(Mod),nameof(FilterShipPlacements)));
+        InstallScCargo(harmony);
+    }
+    sealed class CargoMask
+    {
+        internal readonly List<Action> Undo=new();
+        internal void Restore(){for(int i=Undo.Count-1;i>=0;i--)Undo[i]();}
+    }
+    static Exception? EndCargoMask(Exception? __exception,CargoMask? __state)
+    {
+        __state?.Restore();
+        return __exception;
+    }
+    static void SetSavedCargoMask(SavedShip? saved)
+    {
+        var mask=new Dictionary<string,R4CargoPayload>(StringComparer.Ordinal);
+        if(saved?.Cargo!=null)foreach(var pose in saved.Cargo)
+            if(pose.Payload!=null)mask[CargoToken(pose.Key)]=pose.Payload;
+        savedCargoMask=mask;
+    }
+    static IEnumerable<GameObject> ShipSaveRoots()
+    {
+        if(!cargoSaveAuthoritative || cargoRegion!=GameManager.m_ActiveScene)yield break;
+        var visited=new HashSet<int>();
+        foreach(var item in deckItems.Values){
+            if(!item.CurrentPayload || item.Root==null || item.Held || CargoInPlayerUse(item.Root) || CargoIsStored(item.Root) ||
+                !savedCargoMask.TryGetValue(CargoToken(item.Pose.Key),out var saved) || !ReferenceEquals(saved,item.Pose.Payload))continue;
+            foreach(var obj in CargoContents(item.Root,item.Pose.Payload,visited))yield return obj;
+        }
+        foreach(var item in hiddenCargo.Values)if(item!=null && !item.activeInHierarchy)yield return item;
+    }
+    static IEnumerable<GameObject> CargoContents(GameObject root,R4CargoPayload payload,HashSet<int> visited)
+    {
+        if(!visited.Add(root.GetInstanceID()))yield break;
+        yield return root;
+        var attached=payload.Parts.Where(p=>p.Attached!=null).Select(p=>p.Attached!)
+            .GroupBy(p=>CargoToken(p.Key)).ToDictionary(g=>g.Key,g=>g.First());
+        if(attached.Count>0)foreach(var gear in NestedCargoGear(root)){
+            if(!R4CargoIdentity.TryReadKeyForRemoval(gear.gameObject,out var key) ||
+                !attached.TryGetValue(CargoToken(key),out var row))continue;
+            foreach(var obj in CargoContents(gear.gameObject,row.Item,visited))yield return obj;
+        }
+        if(!payload.Parts.Any(p=>p.Decorations is {Count:>0}))yield break;
+        var packed=payload.Parts.Where(p=>p.Decorations!=null).SelectMany(p=>p.Decorations!)
+            .GroupBy(p=>CargoToken(p.Key)).ToDictionary(g=>g.Key,g=>g.First());
+        foreach(var c in root.GetComponentsInChildren<Container>(true)){
+            if(!R4CargoPayload.OwnedComponent(root,c) || c.m_DecorationItems==null)continue;
+            foreach(var child in c.m_DecorationItems){
+                if(child==null || !R4CargoIdentity.TryReadKeyForRemoval(child.gameObject,out var key) ||
+                    !packed.TryGetValue(CargoToken(key),out var row))continue;
+                foreach(var obj in CargoContents(child.gameObject,row.Item,visited))yield return obj;
+            }
+        }
+    }
+    static void MaskShipGear(out CargoMask __state)
+    {
+        __state=new();
+        foreach(var root in ShipSaveRoots()){
+            foreach(var g in root.GetComponentsInChildren<GearItem>(true))
+                if(R4CargoPayload.OwnedComponent(root,g))HideGearFromScene(g,__state);
+        }
+    }
+    static void HideGearFromScene(GearItem? g,CargoMask mask)
+    {
+        if(g==null || g.m_DisableSerialization || g.m_InPlayerInventory)return;
+        mask.Undo.Add(()=>{if(g!=null)g.m_DisableSerialization=false;});
+        g.m_DisableSerialization=true;
+    }
+    static void MaskShipContainers(out CargoMask __state)
+    {
+        __state=new();
+        foreach(var root in ShipSaveRoots())foreach(var c in root.GetComponentsInChildren<Container>(true)){
+            if(c==null || c.m_DisableSerialization || !R4CargoPayload.OwnedComponent(root,c))continue;
+            __state.Undo.Add(()=>{if(c!=null)c.m_DisableSerialization=false;});
+            c.m_DisableSerialization=true;
+        }
+    }
+    static void MaskShipBoxes(out CargoMask __state)
+    {
+        __state=new();var list=CustomSpawnedItemManager.s_Items;
+        if(list==null)return;
+        foreach(var root in ShipSaveRoots()){
+            var item=root.GetComponent<CustomSpawnedItem>();
+            if(item==null)continue;
+            int i=list.IndexOf(item);
+            if(i<0)continue;
+            __state.Undo.Add(()=>{if(item!=null && !list.Contains(item))list.Insert(Math.Min(i,list.Count),item);});
+            list.RemoveAt(i);
+        }
+    }
+    static CargoMask HideParts<T>(Native.List<T>? list) where T:Component
+    {
+        var mask=new CargoMask();
+        if(list==null)return mask;
+        try{
+            foreach(var root in ShipSaveRoots())foreach(var item in root.GetComponentsInChildren<T>(true)){
+                if(item==null || !R4CargoPayload.OwnedComponent(root,item))continue;
+                int i=list.IndexOf(item);
+                if(i<0)continue;
+                mask.Undo.Add(()=>{if(item!=null && !list.Contains(item))list.Insert(Math.Min(i,list.Count),item);});
+                list.RemoveAt(i);
+            }
+        }catch{mask.Restore();throw;}
+        return mask;
+    }
+    static void MaskShipDecorations(out CargoMask __state)=>__state=HideParts(DecorationItem.s_DecorationItems);
+    static void MaskShipFires(out CargoMask __state)=>__state=HideParts(FireManager.m_Fires);
+    static void MaskShipCures(out CargoMask __state)=>__state=HideParts(CuringStorage.s_AllCuringStorage);
+    static void MaskShipPhotos(out CargoMask __state)=>__state=HideParts(FramedPhoto.s_AllFramedPhotos);
+    static void MaskShipDoors(out CargoMask __state)=>__state=HideParts(OpenCloseManager.m_OpenClosers);
+    static void MaskShipWater(out CargoMask __state)=>__state=HideParts(WaterSourceManager.m_WaterSources);
+    static void MaskShipBreakdown(out CargoMask __state)=>__state=HideParts(BreakDown.m_BreakDownObjects);
+    static void MaskShipHarvest(out CargoMask __state)=>__state=HideParts(HarvestableManager.m_Harvestables);
+    static void MaskShipRepairs(out CargoMask __state)=>__state=HideParts(BrokenDecorationInteraction.s_BrokenDecorationItems);
+    static void FilterShipPlacements(PlacementRows __result)
+    {
+        if(__result==null || !cargoSaveAuthoritative)return;
+        var ids=new HashSet<string>(StringComparer.Ordinal);
+        foreach(var root in ShipSaveRoots())foreach(var p in root.GetComponentsInChildren<Placeable>(true))
+            if(p!=null && R4CargoPayload.OwnedComponent(root,p) && !string.IsNullOrEmpty(p.m_Guid))ids.Add(p.m_Guid);
+        for(int i=__result.Count-1;i>=0;i--){
+            var row=__result[i];
+            if(row!=null && row.m_State==PlacementState.Active && ids.Contains(row.m_Guid))
+                __result.RemoveAt(i);
+        }
+    }
+}
