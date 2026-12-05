@@ -89,12 +89,10 @@ internal static class R4VoyageStore
         }
     }
 
-    internal static SlotData Write(string name,SlotData? slot,string json)
+    internal static void Write(string name,SlotData slot,string json)
     {
         if(name.Length==0 || SaveGameSystem.GetCurrentSaveName()!=name)throw new IOException(L10n.Pick("当前存档槽已改变。","The active save slot has changed."));
-        slot??=SaveGameSlots.GetSaveSlotFromName(name);
         if(slot==null || !SaveGameSlots.SaveDataToSlot(slot,Entry,(Il2Cpp::Il2CppSystem.String)json))
             throw new IOException(L10n.Pick("游戏存档槽暂时无法写入飞艇记录。","The game cannot write the airship record to this save slot yet."));
-        return slot;
     }
 }

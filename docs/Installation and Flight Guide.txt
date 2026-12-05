@@ -1,4 +1,4 @@
-TTAirship 1.1.0 for The Long Dark
+TTAirship 1.1.1 for The Long Dark
 
 The airship is a mobile base for Survival Mode. It comes with a workbench, a cooking stove and room for your supplies. Press Y inside the cabin to rearrange the furniture.
 

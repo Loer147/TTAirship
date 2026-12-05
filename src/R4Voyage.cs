@@ -11,7 +11,6 @@ public sealed partial class Mod
 {
     static bool loadingExistingSlot,awaitingLatePlacement;
     static string voyageSlot="";
-    static SlotData? sealedSlot;
     static float retryVoyageLoad;
     static R4VoyageState voyage=new();
     static bool cargoSaveAuthoritative,issuedTravel,cargoRestorePending,departureSealed;
@@ -128,19 +127,13 @@ public sealed partial class Mod
         loaded=true;
     }
 
-    static SlotData WriteVoyage(bool parkedOnly=false,SlotData? slot=null)
-    {
-        voyage.CargoLedger=SnapshotCargoLedger();
-        var record=parkedOnly?voyage.ParkedCheckpoint():voyage;
-        return R4VoyageStore.Write(voyageSlot,slot,JsonSerializer.Serialize(record));
-    }
-
     static void BeforeVoyageSave(SlotData __0,out bool __state)
     {
         __state=cargoSaveAuthoritative;cargoSaveAuthoritative=false;
         if(!ready || !loaded || voyageSlot!=SaveGameSystem.GetCurrentSaveName())return;
         try{
-            bool fadingAtSource=issuedTravel && !departureSealed && voyage.Passage!=null && scene==voyage.Region;
+            bool atDeparture=issuedTravel && voyage.Passage!=null && GameManager.m_ActiveScene==voyage.Region;
+            bool fadingAtSource=atDeparture && !departureSealed;
             if(signalDescent!=null && !cargoRestorePending && ship!=null && scene==GameManager.m_ActiveScene && voyage.Vessel is {} landing){
                 // Keep the landing coordinates, but save and mask the actual onboard objects.
                 landing.Cargo=SnapshotCargo();
@@ -153,9 +146,11 @@ public sealed partial class Mod
                     parked.Cargo=SnapshotFaultCargo();
                 }
             }
-            // The source save happens inside the native load, after SealDeparture wrote this manifest.
-            if(!departureSealed || !issuedTravel || sealedSlot?.Pointer!=__0.Pointer)
-                WriteVoyage(fadingAtSource,__0);
+            // A region transition saves to the game's temporary slot. A player save
+            // supplies its own slot. Keep the voyage and native scene in the same one.
+            voyage.CargoLedger=SnapshotCargoLedger();
+            var record=atDeparture?voyage.ParkedCheckpoint():voyage;
+            R4VoyageStore.Write(voyageSlot,__0,JsonSerializer.Serialize(record));
             SetSavedCargoMask(voyage.ParkedIn(scene));
             cargoSaveAuthoritative=true;
         }catch(Exception ex){MelonLogger.Error(ex);Notice(L10n.Pick("飞艇本次保存失败。货物仍由游戏保存，请查看日志。","The airship could not be saved. The game still handles cargo saving. See the log for details."));}
@@ -165,7 +160,7 @@ public sealed partial class Mod
 
     static void ResetVoyage()
     {
-        loadingExistingSlot=awaitingLatePlacement=false;voyageSlot="";sealedSlot=null;retryVoyageLoad=0;
+        loadingExistingSlot=awaitingLatePlacement=false;voyageSlot="";retryVoyageLoad=0;
         R4NativeTravel.Cancel();R4IronRoad.Reset();voyage=new();RestoreCargoLedger(null);
         airways=Array.Empty<R4AirRoutes.Endpoint>();approachHint=nativePlacedRegion="";
         issuedTravel=cargoSaveAuthoritative=cargoRestorePending=departureSealed=false;nextArrivalPosition=null;nextAirwayHint=0;
@@ -283,22 +278,19 @@ public sealed partial class Mod
         var state=CaptureDepartureState(passage,true);
         if(!ReadyToTravelWithCargo(state,out string why))return why;
         voyage.Park(scene,state);
-        try{sealedSlot=WriteVoyage();}
-        catch(IOException ex){return L10n.Pick("飞艇暂时无法保存出发记录。","The airship's departure cannot be saved yet. ")+ex.Message;}
         departureSealed=true;
         return null;
     }
 
     static void DepartureFailed(R4AirRoutes.Endpoint endpoint,string reason)
     {
-        issuedTravel=departureSealed=false;sealedSlot=null;
+        issuedTravel=departureSealed=false;
         if(scene!=endpoint.Scene || scene!=GameManager.m_ActiveScene)return;
         if(voyage.Passage is {} cancelled){
             voyage.Passage=null;
             try{
                 if(!faulted && ship?.Root!=null)
                     voyage.Park(scene,CaptureDepartureState(cancelled,RidingHull()));
-                WriteVoyage();
             }catch(Exception ex){MelonLogger.Error(ex);}
         }
         DeferGate(endpoint,reason);
@@ -318,7 +310,7 @@ public sealed partial class Mod
         bool atSource=scene==voyage.Region;
         if(atSource && issuedTravel)return true;
         if(!atSource && scene!=passage.Destination){
-            issuedTravel=false;voyage.Passage=null;source.Aboard=false;SaveAfterPassage();return false;
+            issuedTravel=false;voyage.Passage=null;source.Aboard=false;return false;
         }
         if(Time.frameCount<=regionFrame)return true;
         // The native update schedules another ground snap eight frames after it
@@ -327,7 +319,7 @@ public sealed partial class Mod
         if(atSource){
             if(ship==null){Restore(source);RestorePilotView(passage);}
             source.SuppressedAirways?.Remove(passage.Id);
-            voyage.Passage=null;SaveAfterPassage();return false;
+            voyage.Passage=null;return false;
         }
         ship??=new AirshipAsset(source.InteriorVersion==14);
         if(!TryArrivalPose(passage,source,out var position))return true;
@@ -337,14 +329,8 @@ public sealed partial class Mod
         buildingArrival=arriving;
         Restore(arriving);
         RestorePilotView(passage);
-        voyage.Land(scene,arriving);buildingArrival=null;issuedTravel=departureSealed=false;sealedSlot=null;
-        Notice(string.Format(L10n.Pick("已飞入{0}。","Entered {0}."),RegionName(scene)));SaveAfterPassage();return false;
-    }
-
-    static void SaveAfterPassage()
-    {
-        try{WriteVoyage();}
-        catch(Exception ex){MelonLogger.Warning($"飞艇抵达记录将在下次游戏保存时补写：{ex.Message}");}
+        voyage.Land(scene,arriving);buildingArrival=null;issuedTravel=departureSealed=false;
+        Notice(string.Format(L10n.Pick("已飞入{0}。","Entered {0}."),RegionName(scene)));return false;
     }
 
     static bool NativePlacementComplete()

@@ -6,7 +6,7 @@ using System.Reflection;
 using UnityEngine;
 using static TTAirship.AirshipAsset;
 
-[assembly:MelonInfo(typeof(TTAirship.Mod),"TTAirship","1.1.0","Local integration")]
+[assembly:MelonInfo(typeof(TTAirship.Mod),"TTAirship","1.1.1","Local integration")]
 [assembly:MelonGame("Hinterland","TheLongDark")]
 [assembly:MelonPriority(200)]
 namespace TTAirship;
@@ -647,7 +647,6 @@ public sealed partial class Mod:MelonMod
             if(pm!=null && pm.GetControlMode()==PlayerControlMode.Locked)pm.SetControlMode(oldMode);
         });
         controls.Stop();
-        if(loaded)Cleanup(()=>WriteVoyage());
         Cleanup(()=>cabinSnow?.Dispose());cabinSnow=null;
         Cleanup(()=>cabinFog?.Dispose());cabinFog=null;
         Cleanup(()=>(signalDescent?.Hull.Sound??audio)?.SetPaused(true));
