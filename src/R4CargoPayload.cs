@@ -415,7 +415,7 @@ internal sealed partial class R4CargoPayload
         {
             if(Carryable==null)return false;
             if(Plugin("CarryableData").GetField("carryablePrefabDefinition")!.GetValue(null) is not IDictionary definitions ||
-                definitions.Count==0)throw new IOException("家具目录尚未就绪。");
+                definitions.Count==0)throw new CatalogBusy("家具目录尚未就绪。");
             return definitions.Contains(name);
         }
         internal static bool LegacyDefinition(R4CargoKey key,out ScState state)
@@ -423,7 +423,7 @@ internal sealed partial class R4CargoPayload
             state=new();
             if(Carryable==null || key.Kind!="decoration")return false;
             if(Plugin("CarryableData").GetField("carryablePrefabDefinition")!.GetValue(null) is not IDictionary definitions ||
-               definitions.Count==0)throw new IOException("家具目录尚未就绪。");
+               definitions.Count==0)throw new CatalogBusy("家具目录尚未就绪。");
             string name=key.ScName??key.Name;
             if(definitions[name] is not {} def)return false;
             state=new(){Name=name,NativeScene=key.ScNativeScene??GameManager.m_ActiveScene,

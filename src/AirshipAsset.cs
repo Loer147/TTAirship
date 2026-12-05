@@ -80,7 +80,17 @@ internal sealed partial class AirshipAsset : IDisposable
     internal readonly GameObject Root;
     internal readonly AirshipSound Sound=new();
     R4TailWind? tailWind;
-    internal R4TailWind TailWind=>tailWind??=new R4TailWind(this);
+    readonly R4Presentation wakeCreation=new("尾翼风迹初始化");
+    internal R4TailWind? TailWind
+    {
+        get
+        {
+            if(tailWind==null && wakeCreation.Ready)
+                try{tailWind=new R4TailWind(this);}
+                catch(Exception error){wakeCreation.Failed(error);}
+            return tailWind;
+        }
+    }
     internal readonly AssetData Data;
     internal readonly HashSet<int> DoorHits = new(), ChairHits = new();
     readonly HashSet<int> collisionIds = new();
@@ -152,7 +162,7 @@ internal sealed partial class AirshipAsset : IDisposable
     internal float MaxRadius => flight.MaxRadius;
     static AssetData? cached,cachedInterior;
     internal readonly bool Furnished;
-    internal readonly Dictionary<(int Layout,string Instance),GameObject> PreparedFurniture=new();
+    internal readonly Dictionary<(int Layout,string Instance),GameObject?> PreparedFurniture=new();
     internal Collider HullSupport {get;private set;}=null!;
     internal Collider? CockpitFloor {get;private set;}
     const float DoorPushPhase = 7f / 23f;
@@ -499,8 +509,9 @@ internal sealed partial class AirshipAsset : IDisposable
     public void Dispose()
     {
         Sound.Dispose();
-        tailWind?.Dispose();tailWind=null;
-        Navigation?.ReleaseLiveChart();
+        try{tailWind?.Dispose();}catch(Exception error){wakeCreation.Failed(error);}
+        tailWind=null;
+        try{Navigation?.ReleaseLiveChart();}catch(Exception error){MelonLoader.MelonLogger.Warning("清理飞艇航图时发生错误。\n"+error);}
         Fixtures?.ReleaseWindowGlow();
         if(Root!=null) UObject.Destroy(Root);
         foreach(var resource in resources) if(resource!=null) UObject.Destroy(resource);

@@ -47,7 +47,6 @@ internal static class R14Catalog
         if(provider!=null)return;
         var source=new BundledAssetProvider();
         source.Initialize(ProviderId,null);
-        Addressables.ResourceManager.ResourceProviders.Insert(0,source.Cast<IResourceProvider>());
         var map=new ResourceLocationMap("TTAirship.R14",count);
         var deps=new Il2CppReferenceArray<IResourceLocation>(0);
         for(int id=1;id<=count;id++){
@@ -56,8 +55,21 @@ internal static class R14Catalog
                 Il2CppType.Of<GameObject>(),deps);
             map.Add(key,location.Cast<IResourceLocation>());
         }
+        var providers=Addressables.ResourceManager.ResourceProviders;
+        var entry=source.Cast<IResourceProvider>();
+        var locator=map.Cast<IResourceLocator>();
+        try{
+            providers.Insert(0,entry);
+            Addressables.AddResourceLocator(locator,null,null);
+        }catch{
+            try{Addressables.RemoveResourceLocator(locator);}
+            finally{
+                int index=providers.IndexOf(entry);
+                if(index>=0)providers.RemoveAt(index);
+            }
+            throw;
+        }
         provider=source;
-        Addressables.AddResourceLocator(map.Cast<IResourceLocator>(),null,null);
     }
     internal static GameObject Model(int id)
     {

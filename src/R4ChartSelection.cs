@@ -104,7 +104,17 @@ internal sealed partial class R4Navigation
         var r=zone.MapRect;
         var window=new Rect((r[0]-r[2]*.5f)*1024,(r[1]-r[3]*.5f)*640,r[2]*1024,r[3]*640);
         if(chartChanged){
-            if(!visible.Contains(p.Layer) || !points.Contains(p)){ClearSelection();return;}
+            if(!visible.Contains(p.Layer)){ClearSelection();return;}
+            if(!points.Contains(p)){
+                // A freshly translated point has a new label but still marks
+                // the same destination. Personal names identify user markers.
+                var previous=p;
+                p=points.Find(next=>next.Loc==previous.Loc && next.Sprite==previous.Sprite &&
+                    next.X==previous.X && next.Y==previous.Y && next.Layer==previous.Layer &&
+                    next.Personal==previous.Personal && (!next.Personal || next.Label==previous.Label));
+                if(p==null){ClearSelection();return;}
+                selectedPoint=p;selectionHasTarget=false;
+            }
             var at=MapToView(zone,p.X,p.Y);
             selectionAnchor=new Vector2(at.x*1024,at.y*640);
             if(p.Airway!=null){

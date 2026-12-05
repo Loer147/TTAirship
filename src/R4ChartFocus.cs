@@ -57,8 +57,14 @@ public sealed partial class Mod
     static string? chartHover,chartPressedRegion;
     static Transform? chartReticle,chartHoldReticle;
     static Vector3 chartReticleScale,chartHoldScale;
+    static readonly R4Presentation chartView=new("航图操作"),chartReticleDisplay=new("航图准星"),chartCursor=new("航图光标");
 
     static void OpenChartFocus(string action)
+    {
+        if(!chartView.Ready)return;
+        try{EnterChartView(action);}catch(Exception error){chartView.Failed(error);CloseChartFocus();}
+    }
+    static void EnterChartView(string action)
     {
         if(ship==null || !aboard || controls.ThirdPerson || OnLadder)return;
         if(action is "map.world" or "map.region")ship.Navigation.Select(action);
@@ -74,21 +80,29 @@ public sealed partial class Mod
     {
         if(!chartFocused)return;
         chartFocused=false;chartPressedRegion=null;chartDragging=false;chartHover=null;
-        chartDismissHeld=Input.GetMouseButton(1);
-        chartExitFrame=Time.frameCount;
-        clickFrame=Time.frameCount;
-        HideChartReticle(ref chartReticle,ref chartReticleScale,null);
-        HideChartReticle(ref chartHoldReticle,ref chartHoldScale,null);
-        if(!handToMenu){
-            InputManager.ShowCursor(chartPriorCursor);
-            InputManager.m_CursorState=chartPriorCursorState;
-            Cursor.lockState=chartPriorLock;Cursor.visible=chartPriorCursor;
-        }
+        try{chartDismissHeld=Input.GetMouseButton(1);chartExitFrame=clickFrame=Time.frameCount;}
+        catch(Exception error){chartView.Failed(error);}
+        RestoreChartReticles();
+        if(!handToMenu)RestoreChartCursor();
         instrumentFocus.Leave();cockpit.Release();
+    }
+    static void RestoreChartCursor()
+    {
+        try{InputManager.ShowCursor(chartPriorCursor);}catch(Exception error){chartCursor.Failed(error);}
+        try{InputManager.m_CursorState=chartPriorCursorState;}catch(Exception error){chartCursor.Failed(error);}
+        try{Cursor.lockState=chartPriorLock;}catch(Exception error){chartCursor.Failed(error);}
+        try{Cursor.visible=chartPriorCursor;}catch(Exception error){chartCursor.Failed(error);}
+    }
+    static void RestoreChartReticles()
+    {
+        try{HideChartReticle(ref chartReticle,ref chartReticleScale,null);}catch(Exception error){chartReticleDisplay.Failed(error);}
+        try{HideChartReticle(ref chartHoldReticle,ref chartHoldScale,null);}catch(Exception error){chartReticleDisplay.Failed(error);}
     }
 
     static bool UpdateChartDismiss()
     {
+        if(!chartFocused && (chartReticle is not null || chartHoldReticle is not null) && chartReticleDisplay.Ready)
+            RestoreChartReticles();
         if(chartDismissHeld && Time.frameCount!=chartExitFrame){
             // A new press can immediately follow the release without an idle frame.
             if(Input.GetMouseButtonDown(1) || !Input.GetMouseButton(1) && !Input.GetMouseButtonUp(1))
@@ -141,20 +155,28 @@ public sealed partial class Mod
 
     static void ReadChartReticle()
     {
-        var hud=InterfaceManager.GetPanel<Panel_HUD>();
-        HideChartReticle(ref chartReticle,ref chartReticleScale,hud?.m_Sprite_Crosshair?.transform);
-        HideChartReticle(ref chartHoldReticle,ref chartHoldScale,hud?.m_Sprite_CrosshairClickHold?.transform);
+        if(!chartReticleDisplay.Ready)return;
+        try{
+            var hud=InterfaceManager.GetPanel<Panel_HUD>();
+            HideChartReticle(ref chartReticle,ref chartReticleScale,hud?.m_Sprite_Crosshair?.transform);
+            HideChartReticle(ref chartHoldReticle,ref chartHoldScale,hud?.m_Sprite_CrosshairClickHold?.transform);
+        }catch(Exception error){chartReticleDisplay.Failed(error);}
     }
 
     static void HideChartReticle(ref Transform? old,ref Vector3 scale,Transform? next)
     {
-        if(old==next)return;
+        if(next!=null && old==next)return;
         if(old!=null && old.localScale==Vector3.zero)old.localScale=scale;
-        old=next;
-        if(next!=null){scale=next.localScale;next.localScale=Vector3.zero;}
+        old=null;
+        if(next!=null){scale=next.localScale;old=next;next.localScale=Vector3.zero;}
     }
 
     static void ReadChartFocus()
+    {
+        try{UpdateChartView();}
+        catch(Exception error){chartView.Failed(error);CloseChartFocus();}
+    }
+    static void UpdateChartView()
     {
         if(ConsumeChartEscape())return;
         var rig=GameManager.GetCameraGlobalRT();
@@ -221,22 +243,29 @@ public sealed partial class Mod
         {
             var cam=rig.m_WorldCamera;
             if(cam==null || Screen.height<=0 || Screen.width<=0)return;
-            world=cam;position=cam.transform.localPosition;rotation=cam.transform.localRotation;fov=cam.fieldOfView;
+            position=cam.transform.localPosition;rotation=cam.transform.localRotation;fov=cam.fieldOfView;
             var other=rig.m_Camera;
             if(other!=null && other!=cam){
-                output=other;otherPosition=other.transform.localPosition;
-                otherRotation=other.transform.localRotation;otherFov=other.fieldOfView;
+                otherPosition=other.transform.localPosition;
+                otherRotation=other.transform.localRotation;otherFov=other.fieldOfView;output=other;
             }
+            world=cam;
             cam.transform.SetPositionAndRotation(chart.ViewEye,chart.ViewRotation);
             cam.fieldOfView=R4ChartFrame.FieldOfView((float)Screen.width/Screen.height);
         }
         internal void Restore()
         {
-            if(world==null)return;
-            if(output!=null){
-                output.transform.localPosition=otherPosition;output.transform.localRotation=otherRotation;output.fieldOfView=otherFov;
+            try{
+                if(output!=null)RestoreCamera(output,otherPosition,otherRotation,otherFov);
+            }finally{
+                if(world!=null)RestoreCamera(world,position,rotation,fov);
             }
-            world.transform.localPosition=position;world.transform.localRotation=rotation;world.fieldOfView=fov;
+
+            static void RestoreCamera(Camera camera,Vector3 pos,Quaternion rot,float oldFov)
+            {
+                try{camera.transform.SetLocalPositionAndRotation(pos,rot);}
+                finally{camera.fieldOfView=oldFov;}
+            }
         }
     }
 }

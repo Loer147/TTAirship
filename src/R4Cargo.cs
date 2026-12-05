@@ -19,6 +19,9 @@ internal sealed class R4CargoPose
     public R4CargoPayload? Payload {get;set;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool PreferNative {get;set;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? NativeRegion {get;set;}
+    internal R4CargoPayload.RetryBudget Retry=new();
 
     internal bool Valid=>Key!=null && Position is {Length:3} && Rotation is {Length:4}
         && LastWorld is {Length:3} && LastRotation is {Length:4}
@@ -73,6 +76,7 @@ public sealed partial class Mod
     static readonly Dictionary<int,(GameObject Root,float Speed,float Checked)> looseProps=new();
     static float supportAuditAt;
     static readonly List<R4CargoPose> missingCargo=new();
+    static readonly HashSet<R4CargoPose> deferredNativeCargo=new();
     static readonly Dictionary<int,(GameObject Root,float Until)> settlingCargo=new();
     static float cargoRetryAt,deckScanAt,deckScanUntil;
     static bool hydratingCargo;
@@ -418,6 +422,7 @@ public sealed partial class Mod
     {
         legacyRecovery=null;
         missingCargo.AddRange((state.Cargo??Array.Empty<R4CargoPose>()).Where(x=>x!=null&&x.Valid));
+        foreach(var row in missingCargo)row.Retry=new();
         // From here, even a partially rebuilt deck can account for every saved row.
         cargoRestorePending=false;
         deckScanUntil=Time.unscaledTime+8;
@@ -437,83 +442,93 @@ public sealed partial class Mod
         bool restored=false;
         for(int i=missingCargo.Count-1;i>=0;i--){
             var pose=missingCargo[i];
-            var previous=V(pose.LastWorld);var rotation=CargoRotation(pose.LastRotation);
-            bool migratedSc=false;
-            bool Matches(GameObject go){
-                if(!R4CargoIdentity.TryDescribe(go,false,out var key))return false;
-                var child=go.transform;
-                if(R4CargoIdentity.Matches(pose.Key,key,previous,rotation,child.position,child.rotation))return true;
-                var hull=ship!.Root.transform;
-                return DeckOwns(child.parent) && R4CargoIdentity.Matches(pose.Key,key,hull.TransformPoint(V(pose.Position)),
-                    hull.rotation*CargoRotation(pose.Rotation),child.position,child.rotation);
-            }
-            GameObject? match=R4CargoIdentity.TryFindSaved(pose.Key);
-            if(pose.Payload!=null && !pose.PreferNative){
-                var hull=ship!.Root.transform;
-                hydratingCargo=true;
-                try{
-                    R14Furnishing.UpgradeFittedPose(pose);
-                    var position=hull.TransformPoint(V(pose.Position));
-                    var facing=hull.rotation*CargoRotation(pose.Rotation);
-                    match??=FindAuthoredCargo(pose.Key);
-                    if(match!=null){
-                        if(CargoInPlayerUse(match))continue;
-                        if(R14Furnishing.IsOldFittedModel(match,pose.Key))
-                            match=R14Furnishing.ReplaceFittedModel(match,pose,position,facing);
-                        else pose.Payload.ApplyToExisting(match,pose.Key,position,facing);
-                    }else{
-                        match=pose.Payload.Restore(pose.Key,position,facing);
-                    }
-                }catch(Exception ex){ReportCargoProblem(pose.Key,ex);continue;}
-                finally{hydratingCargo=false;}
-            }else if(match!=null && !Matches(match)){
-                ReleaseCargoClaim(pose.Key,match);missingCargo.RemoveAt(i);continue;
-            }
-            if(match==null && (pose.Payload==null || pose.PreferNative)){
-                foreach(var c in Physics.OverlapSphere(previous,.8f,~0,QueryTriggerInteraction.Collide)){
-                    if(c==null || ship!.Owns(c))continue;
-                    var root=R4CargoIdentity.Root(c.gameObject);
-                    if(root==null || !Matches(root))continue;
-                    if(match==null || root.GetInstanceID()<match.GetInstanceID())match=root;
+            if(pose.Retry.Paused || pose.NativeRegion!=null && (pose.NativeRegion!=scene || deferredNativeCargo.Contains(pose)))continue;
+            try{
+                var previous=V(pose.LastWorld);var rotation=CargoRotation(pose.LastRotation);
+                bool migratedSc=false;
+                bool Matches(GameObject go){
+                    if(!R4CargoIdentity.TryDescribe(go,false,out var key))return false;
+                    var child=go.transform;
+                    if(R4CargoIdentity.Matches(pose.Key,key,previous,rotation,child.position,child.rotation))return true;
+                    var hull=ship!.Root.transform;
+                    return DeckOwns(child.parent) && R4CargoIdentity.Matches(pose.Key,key,hull.TransformPoint(V(pose.Position)),
+                        hull.rotation*CargoRotation(pose.Rotation),child.position,child.rotation);
                 }
-                if(match==null && pose.Key.Kind=="decoration"){
-                    match=FindLegacyScAt(pose.Key.Name,previous,rotation);
-                    migratedSc=match!=null;
-                }
-                if(match==null)match=FindAuthoredCargo(pose.Key);
-                if(match==null && Time.unscaledTime>=deckScanUntil){
+                GameObject? match=R4CargoIdentity.TryFindSaved(pose.Key);
+                if(pose.Payload!=null && !pose.PreferNative){
+                    var hull=ship!.Root.transform;
                     hydratingCargo=true;
                     try{
-                        if(R4LegacyCargo.OwnedElsewhere(pose.Key)){
-                            ReleaseCargoClaim(pose.Key);missingCargo.RemoveAt(i);continue;
+                        R14Furnishing.UpgradeFittedPose(pose);
+                        var position=hull.TransformPoint(V(pose.Position));
+                        var facing=hull.rotation*CargoRotation(pose.Rotation);
+                        match??=FindAuthoredCargo(pose.Key);
+                        if(match!=null && CargoInPlayerUse(match))continue;
+                        var previousKey=pose.Key;
+                        match=R4CargoPayload.RestoreDeckItem(pose,match,position,facing);
+                        if(match==null || pose.Key!=previousKey){
+                            ReleaseCargoClaim(previousKey);
+                            if(match==null){missingCargo.RemoveAt(i);continue;}
+                            pose.Position=A(hull.InverseTransformPoint(match.transform.position));
+                            pose.Rotation=CargoArray(Quaternion.Inverse(hull.rotation)*match.transform.rotation);
+                            RememberCargoClaim(pose.Key);
                         }
-                        legacyRecovery??=new R4LegacyCargo(voyageSlot,scene,loadingExistingSlot);
-                        var outcome=legacyRecovery.Recover(pose,ship!.Root.transform,out match);
-                        if(outcome==R4LegacyCargo.Result.Removed){
-                            ReleaseCargoClaim(pose.Key);missingCargo.RemoveAt(i);continue;
-                        }
-                    }catch(Exception ex){ReportCargoProblem(pose.Key,ex);continue;}
-                    finally{hydratingCargo=false;}
+                    }finally{hydratingCargo=false;}
+                }else if(match!=null && !Matches(match)){
+                    ReleaseCargoClaim(pose.Key,match);missingCargo.RemoveAt(i);continue;
                 }
-            }
-            if(match==null || CargoInPlayerUse(match))continue;
-            if(migratedSc || !deckItems.ContainsKey(match.GetInstanceID())){
-                // Old decorations could have no ID at all. Resolve them using
-                // their saved pose before assigning an ID for the first time.
-                if(pose.Key.Id.Length==0 || migratedSc){
-                    if(!R4CargoIdentity.TryDescribe(match,true,out var numbered))continue;
-                    foreach(var dependant in missingCargo.Concat(deckItems.Values.Select(item=>item.Pose))){
-                        var key=dependant.SupportKey;
-                        if(key!=null && key.Id==pose.Key.Id && key.Name==pose.Key.Name && key.Kind==pose.Key.Kind &&
-                            (key.Id.Length!=0 || dependant.SupportPosition is {Length:3} at && (V(at)-V(pose.Position)).sqrMagnitude<.035f*.035f))
-                            dependant.SupportKey=numbered;
+                if(match==null && (pose.Payload==null || pose.PreferNative)){
+                    foreach(var c in Physics.OverlapSphere(previous,.8f,~0,QueryTriggerInteraction.Collide)){
+                        if(c==null || ship!.Owns(c))continue;
+                        var root=R4CargoIdentity.Root(c.gameObject);
+                        if(root==null || !Matches(root))continue;
+                        if(match==null || root.GetInstanceID()<match.GetInstanceID())match=root;
                     }
-                    pose.Key=numbered;
+                    if(match==null && pose.Key.Kind=="decoration"){
+                        match=FindLegacyScAt(pose.Key.Name,previous,rotation);
+                        migratedSc=match!=null;
+                    }
+                    if(match==null)match=FindAuthoredCargo(pose.Key);
+                    if(match==null && Time.unscaledTime>=deckScanUntil){
+                        hydratingCargo=true;
+                        try{
+                            if(R4LegacyCargo.OwnedElsewhere(pose.Key)){
+                                ReleaseCargoClaim(pose.Key);missingCargo.RemoveAt(i);continue;
+                            }
+                            legacyRecovery??=new R4LegacyCargo(voyageSlot,scene,loadingExistingSlot);
+                            if(pose.NativeRegion!=null && !legacyRecovery.HasNativeRecordAt(pose)){
+                                // A deferred original may already have been taken on a visit on foot.
+                                // Its historical payload alone does not prove that another copy belongs aboard.
+                                deferredNativeCargo.Add(pose);continue;
+                            }
+                            var outcome=legacyRecovery.Recover(pose,ship!.Root.transform,out match);
+                            if(pose.Payload!=null && !pose.PreferNative)pose.NativeRegion=null;
+                            if(outcome==R4LegacyCargo.Result.Removed){
+                                ReleaseCargoClaim(pose.Key);missingCargo.RemoveAt(i);continue;
+                            }
+                        }finally{hydratingCargo=false;}
+                    }
                 }
-                AttachCargo(match,pose);
-                restored=true;
-            }
-            missingCargo.RemoveAt(i);
+                if(match==null || CargoInPlayerUse(match))continue;
+                pose.NativeRegion=null;
+                if(migratedSc || !deckItems.ContainsKey(match.GetInstanceID())){
+                    // Old decorations could have no ID at all. Resolve them using
+                    // their saved pose before assigning an ID for the first time.
+                    if(pose.Key.Id.Length==0 || migratedSc){
+                        if(!R4CargoIdentity.TryDescribe(match,true,out var numbered))continue;
+                        foreach(var dependant in missingCargo.Concat(deckItems.Values.Select(item=>item.Pose))){
+                            var key=dependant.SupportKey;
+                            if(key!=null && key.Id==pose.Key.Id && key.Name==pose.Key.Name && key.Kind==pose.Key.Kind &&
+                                (key.Id.Length!=0 || dependant.SupportPosition is {Length:3} at && (V(at)-V(pose.Position)).sqrMagnitude<.035f*.035f))
+                                dependant.SupportKey=numbered;
+                        }
+                        pose.Key=numbered;
+                    }
+                    AttachCargo(match,pose);
+                    restored=true;
+                }
+                missingCargo.RemoveAt(i);
+            }catch(Exception ex){pose.Retry.Failed(ex);ReportCargoProblem(pose.Key,ex);}
         }
         if(restored){
             // Parent and child may have been loaded in either order. Match at the
@@ -706,7 +721,7 @@ public sealed partial class Mod
         ResetOptionalCargoGroups();
         ResetCargoPlacement();
         foreach(var item in deckItems.Values)if(!item.Held)item.Release();
-        deckItems.Clear();missingCargo.Clear();settlingCargo.Clear();deckScanUntil=0;
+        deckItems.Clear();missingCargo.Clear();deferredNativeCargo.Clear();settlingCargo.Clear();deckScanUntil=0;
         looseProps.Clear();changedSupports.Clear();checkStandingItems.Clear();supportAuditAt=0;
     }
     static partial void ResetCargoPlacement();

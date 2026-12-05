@@ -6,7 +6,7 @@ using System.Reflection;
 using UnityEngine;
 using static TTAirship.AirshipAsset;
 
-[assembly:MelonInfo(typeof(TTAirship.Mod),"TTAirship","1.1.1","Local integration")]
+[assembly:MelonInfo(typeof(TTAirship.Mod),"TTAirship","1.1.2","Local integration")]
 [assembly:MelonGame("Hinterland","TheLongDark")]
 [assembly:MelonPriority(200)]
 namespace TTAirship;
@@ -63,16 +63,17 @@ public sealed partial class Mod:MelonMod
     static readonly FlightRules controls=new();
     static AirshipAsset? ship;
     static vp_FPSController? motor;
-    static CharacterController? capsule;
+    static CharacterController? capsule,boardingCapsule;
     static vp_FPSCamera? fps;
     static Transform? player;
     static bool aboard,doorOpen,loaded,faulted,ready;
     static string scene="",message="";
     static float messageUntil,oldRadius,oldSlope,oldStep,oldNear;
     static float seatHelpUntil;
-    static bool? displayedEnglish;
+    static bool? displayedEnglish,requestedEnglish;
     static PlayerControlMode oldMode;
-    static Camera? seatCamera;
+    static PlayerManager? seatOwner;
+    static Camera? seatCamera,boardingCamera;
     static Vector3 oldCameraPosition;
     static Quaternion oldCameraRotation;
     static float lookYaw,lookPitch;
@@ -157,36 +158,54 @@ public sealed partial class Mod:MelonMod
         }
         var jump=Type.GetType("TldHacks.JumpHelper, TldHacks");
         if(jump!=null)Patch(jump,"Tick",nameof(AllowJumpHelper),null);
-        if(ready){R14Catalog.Register();TryRegisterSignal();R4CabinFog.Preload();R4RoomHighlights.Preload();R4EquipmentShader.Preload();}
+        if(ready){TryRegisterSignal();R4CabinFog.Preload();R4RoomHighlights.Preload();R4EquipmentShader.Preload();}
     }
     static bool AllowJumpHelper()=>faulted || !chartFocused&&!OnLadder&&!controls.Seated&&clickFrame!=Time.frameCount;
     static bool WorldReady()=>!GameManager.IsMainMenuActive()&&!GameManager.IsStoryMode()&&GameManager.GetPlayerManagerComponent()!=null
         &&!InterfaceManager.IsPanelLoadingEnabledOrLoading()&&!SaveGameSystem.IsRestoreInProgress();
     static bool Paused()=>GameManager.m_IsPaused||Time.timeScale<=0||!InputManager.GetApplicationHasFocus()||uConsole.m_On
-        ||pilotMap?.IsEnabled()==true||InterfaceManager.IsOverlayActiveImmediate()||modMenuOpen?.GetValue(null) is true;
+        ||PilotMapOpen()||InterfaceManager.IsOverlayActiveImmediate()||modMenuOpen?.GetValue(null) is true;
 
     static void RefreshLanguage()
+    {
+        try{RefreshLanguageNow();}
+        catch(Exception error){localizationDisplay.Failed(error);}
+    }
+    static readonly R4Presentation localizationDisplay=new("文字切换");
+    static void RefreshLanguageNow()
     {
         AirshipOptions.PollGameLanguage();
         bool english = AirshipOptions.English;
         if (displayedEnglish == english) return;
-        displayedEnglish = english;
-        RefreshCockpitLanguage();
-        RefreshSignalLanguage();
+        // A player can switch back while a partial update is waiting to retry.
+        // Only throttle repeated attempts at the same requested language.
+        if(requestedEnglish==english && !localizationDisplay.Ready)return;
+        if(requestedEnglish!=english)message="";
+        requestedEnglish=english;
+        displayedEnglish=null;
+        Exception? failed=null;
+        UpdatePart(RefreshCockpitLanguage);
+        UpdatePart(RefreshSignalLanguage);
         Apply(ship);
         if (standbyHull != ship) Apply(standbyHull);
+        if(failed==null)displayedEnglish=english;
+        else localizationDisplay.Failed(failed);
 
-        static void Apply(AirshipAsset? hull)
+        void Apply(AirshipAsset? hull)
         {
             if (hull?.Root == null) return;
-            hull.RefreshPhysicalLabels();
-            hull.Navigation.RefreshLanguage();
+            UpdatePart(hull.RefreshPhysicalLabels);
+            UpdatePart(hull.Navigation.RefreshLanguage);
+        }
+        void UpdatePart(Action update)
+        {
+            try{update();}
+            catch(Exception ex){failed??=ex;}
         }
     }
     static void Notice(string text){message=text;messageUntil=Time.realtimeSinceStartup+7;MelonLogger.Msg(text);}
     internal static void RefreshCockpitLanguage()
     {
-        message="";
         boiler?.RefreshLanguage();
     }
     public override void OnUpdate()
@@ -209,9 +228,11 @@ public sealed partial class Mod:MelonMod
                 }
                 if(!loaded)return;
             }
-            if(scene!=GameManager.m_ActiveScene)EnterVoyageRegion();
+            if(scene!=GameManager.m_ActiveScene){
+                EnterVoyageRegion();
+                if(scene!=GameManager.m_ActiveScene)return;
+            }else if(!BindPlayer())return;
             if(R4IronRoad.Refresh(scene))airways=R4AirRoutes.From(scene);
-            BindPlayer();
             if(HandlePassage())return;
             if(TickSignal())return;
             TickRetiredCargo();
@@ -227,7 +248,7 @@ public sealed partial class Mod:MelonMod
             CheckAirway(ship.Root.transform.position);
             if(voyage.Passage!=null)return;
             bool blocked=HandlePilotMap() || Paused() || boiler?.Busy==true;
-            if(blocked){CloseChartFocus(InterfaceManager.IsOverlayActiveImmediate() || pilotMap?.IsEnabled()==true || uConsole.m_On || modMenuOpen?.GetValue(null) is true);instrumentFocus.Leave();orbitClearance.CancelRotation();cockpit.Release();}
+            if(blocked){CloseChartFocus(PilotMapOpen() || InterfaceManager.IsOverlayActiveImmediate() || uConsole.m_On || modMenuOpen?.GetValue(null) is true);instrumentFocus.Leave();orbitClearance.CancelRotation();cockpit.Release();}
             else ReadCockpit();
             TickSystems();
             if((doorOpen||ladderDown||aboard) && !OnLadder && !controls.Seated && !blocked)CheckBoardingThreshold();
@@ -239,13 +260,19 @@ public sealed partial class Mod:MelonMod
             }
         } catch(Exception ex){Fail(ex);}
     }
-    static void BindPlayer()
+    static bool BindPlayer()
     {
         var current=GameManager.GetPlayerTransform();
-        if(player!=null&&current!=null&&player.Pointer==current.Pointer&&motor!=null&&capsule!=null&&fps!=null)return;
-        player=current;
-        motor=GameManager.GetPlayerObject().GetComponent<vp_FPSController>();
-        capsule=GameManager.GetPlayerObject().GetComponent<CharacterController>();fps=GameManager.GetVpFPSCamera();
+        if(current==null)return false;
+        if(player!=null&&player.Pointer==current.Pointer&&motor!=null&&capsule!=null&&fps!=null)return true;
+        var body=GameManager.GetPlayerObject();
+        if(body==null)return false;
+        var nextMotor=body.GetComponent<vp_FPSController>();
+        var nextCapsule=body.GetComponent<CharacterController>();
+        var nextFps=GameManager.GetVpFPSCamera();
+        if(nextMotor==null || nextCapsule==null || nextFps==null)return false;
+        player=current;motor=nextMotor;capsule=nextCapsule;fps=nextFps;
+        return true;
     }
     static bool BeforeMotor(vp_FPSController __instance)
     {
@@ -272,7 +299,8 @@ public sealed partial class Mod:MelonMod
                 tickFrame=Time.frameCount;
                 long start=System.Diagnostics.Stopwatch.GetTimestamp();int oldQueries=queryCount;
                 MoveShip(Time.deltaTime);
-                if(queryCount!=oldQueries)RecordTiming(Elapsed(start),nativeMs);
+                if(queryCount!=oldQueries && timingDisplay.Ready)try{RecordTiming(Elapsed(start),nativeMs);}
+                catch(Exception error){timingDisplay.Failed(error);}
             }
         }catch(Exception ex){Fail(ex);}
     }
@@ -297,36 +325,53 @@ public sealed partial class Mod:MelonMod
     public override void OnLateUpdate()
     {
         if(!ready||faulted||ship==null||signalDescent!=null||voyage.Passage!=null||scene!=GameManager.m_ActiveScene)return;
+        bool worldReady,moving,playerAlive;
+        long motionStart=0;
         try{
             // Some native panels temporarily disable the walking controller altogether.
-            bool worldReady=WorldReady();
-            bool timeVisuals=worldReady && aboard;
-            long motionStart=timeVisuals?System.Diagnostics.Stopwatch.GetTimestamp():0;
-            bool moving=worldReady && FlightRunning() && !GameManager.GetPlayerManagerComponent().PlayerIsDead();
+            worldReady=WorldReady();
+            if(worldReady && aboard)motionStart=System.Diagnostics.Stopwatch.GetTimestamp();
+            playerAlive=worldReady && !GameManager.GetPlayerManagerComponent().PlayerIsDead();
+            moving=playerAlive && FlightRunning();
             if(tickFrame!=Time.frameCount && moving){
                 tickFrame=Time.frameCount;
                 MoveShip(Time.deltaTime);
             }
-            float daylight=worldReady?WakeDaylight():1f;
+        }catch(Exception ex){Fail(ex);return;}
+        bool timeVisuals=motionStart!=0;
+        float daylight=1f;
+        if(worldReady && daylightDisplay.Ready)try{daylight=WakeDaylight();}catch(Exception error){daylightDisplay.Failed(error);}
+        if(wakeDisplay.Ready)try{
             if(moving)tailWind?.Tick(Time.deltaTime,daylight);
             else tailWind?.Reset();
-            var camera=controls.Seated?seatCamera:fps?.GetCameraComponent();
-            bool exterior=controls.Seated && controls.ThirdPerson && !chartFocused;
-            long snowStart=timeVisuals?System.Diagnostics.Stopwatch.GetTimestamp():0;
-            if(worldReady&&!GameManager.GetPlayerManagerComponent().PlayerIsDead())
+        }catch(Exception error){wakeDisplay.Failed(error);}
+        Camera? camera=null;
+        if(viewLookup.Ready)try{camera=controls.Seated?seatCamera:fps?.GetCameraComponent();}catch(Exception error){viewLookup.Failed(error);}
+        bool exterior=controls.Seated && controls.ThirdPerson && !chartFocused;
+        long snowStart=timeVisuals?System.Diagnostics.Stopwatch.GetTimestamp():0;
+        if(snowDisplay.Ready)try{
+            if(playerAlive && camera!=null)
                 cabinSnow?.Tick(camera:camera,knownCabin:chartFocused ? true : exterior ? false : null);
             else cabinSnow?.ReleaseView();
-            long glassStart=timeVisuals?System.Diagnostics.Stopwatch.GetTimestamp():0;
+        }catch(Exception error){snowDisplay.Failed(error);cabinSnow?.ReleaseView();}
+        long glassStart=timeVisuals?System.Diagnostics.Stopwatch.GetTimestamp():0;
+        if(glassDisplay.Ready)try{
             if(camera!=null)ship.UpdateGlass(camera.transform.position);
-            long lightsStart=timeVisuals?System.Diagnostics.Stopwatch.GetTimestamp():0;
+        }catch(Exception error){glassDisplay.Failed(error);}
+        long lightsStart=timeVisuals?System.Diagnostics.Stopwatch.GetTimestamp():0;
+        if(atmosphereDisplay.Ready)try{
             float scatter=searchlights && worldReady
                 ? GameManager.GetTimeOfDayComponent()?.m_WeatherSystem?.m_CurrentWeatherStage switch {
                     WeatherStage.Blizzard or WeatherStage.DenseFog=>1f, WeatherStage.LightFog=>.65f, _=>0f
                 } : 0f;
             ship.Fixtures.UpdateAtmosphere(worldReady?camera:null,daylight,scatter,outsideFlightObstacle);
-            if(timeVisuals)RecordVisualHitches(motionStart,snowStart,glassStart,lightsStart,exterior);
-        }catch(Exception ex){Fail(ex);}
+        }catch(Exception error){atmosphereDisplay.Failed(error);}
+        if(timeVisuals && timingDisplay.Ready)try{RecordVisualHitches(motionStart,snowStart,glassStart,lightsStart,exterior);}
+        catch(Exception error){timingDisplay.Failed(error);}
     }
+    static readonly R4Presentation daylightDisplay=new("日照取样"),wakeDisplay=new("尾翼风迹"),viewLookup=new("视角获取"),
+        snowDisplay=new("舱内挡雪"),glassDisplay=new("窗玻璃"),atmosphereDisplay=new("窗光与探照灯"),
+        timingDisplay=new("性能记录"),pilotViewDisplay=new("驾驶视角"),hudDisplay=new("提示文字");
     static void RecordVisualHitches(long motion,long snow,long glass,long lights,bool orbit)
     {
         long now=System.Diagnostics.Stopwatch.GetTimestamp();
@@ -354,7 +399,7 @@ public sealed partial class Mod:MelonMod
     static void AfterCamera(vp_FPSCamera __instance)
     {
         if(!ready||faulted||ship==null||!controls.Seated||__instance!=fps||scene!=GameManager.m_ActiveScene||voyage.Passage!=null)return;
-        try {if(PilotHasView())UpdateCamera();}catch(Exception ex){Fail(ex);}
+        if(pilotViewDisplay.Ready)try{if(PilotHasView())UpdateCamera();}catch(Exception error){pilotViewDisplay.Failed(error);}
     }
     static void FilterAction(ref bool __result)
     {
@@ -447,8 +492,11 @@ public sealed partial class Mod:MelonMod
     {
         if(ship==null||capsule==null||motor==null||fps==null)throw new InvalidOperationException("Player controller unavailable");
         if(aboard)return;
-        oldRadius=capsule.radius;oldSlope=capsule.slopeLimit;oldStep=capsule.stepOffset;oldNear=fps.GetCameraComponent().nearClipPlane;
-        aboard=true;capsule.radius=.3f;capsule.slopeLimit=60;capsule.stepOffset=Mathf.Max(oldStep,.22f);fps.GetCameraComponent().nearClipPlane=.05f;
+        boardingCapsule=capsule;
+        oldRadius=capsule.radius;oldSlope=capsule.slopeLimit;oldStep=capsule.stepOffset;
+        boardingCamera=fps.GetCameraComponent();
+        aboard=true;capsule.radius=.3f;capsule.slopeLimit=60;capsule.stepOffset=Mathf.Max(oldStep,.22f);
+        if(boardingCamera!=null){oldNear=boardingCamera.nearClipPlane;boardingCamera.nearClipPlane=.05f;}
     }
     static void MovePlayerFeet(Vector3 feet,float clearance=.03f)
     {
@@ -460,14 +508,17 @@ public sealed partial class Mod:MelonMod
     static void Sit(bool showControls=false)
     {
         if(ship==null||fps==null||capsule==null)return;
-        oldMode=GameManager.GetPlayerManagerComponent().GetControlMode();
-        seatCamera=fps.GetCameraComponent();oldCameraPosition=seatCamera.transform.localPosition;oldCameraRotation=seatCamera.transform.localRotation;
+        var pm=GameManager.GetPlayerManagerComponent();
+        var camera=fps.GetCameraComponent();
+        if(pm==null || camera==null || motor==null)return;
+        oldMode=pm.GetControlMode();seatOwner=pm;
+        seatCamera=camera;oldCameraPosition=seatCamera.transform.localPosition;oldCameraRotation=seatCamera.transform.localRotation;
         controls.Sit();lookYaw=lookPitch=0;instrumentFocus.Leave();motor!.Stop();
         // Start at the previous fixed camera position; retain orbit while toggling C.
         orbitYaw=-Mathf.Atan2(.3f,.8f)*Mathf.Rad2Deg;
         orbitPitch=Mathf.Atan2(.45f,Mathf.Sqrt(.3f*.3f+.8f*.8f))*Mathf.Rad2Deg;
         orbitZoom=new Vector3(.3f,.45f,.8f).magnitude;
-        GameManager.GetPlayerManagerComponent().SetControlMode(PlayerControlMode.Locked);
+        pm.SetControlMode(PlayerControlMode.Locked);
         MovePlayerFeet(ship.Root.transform.TransformPoint(V(ship.Data.SeatFeet)+SeatSlide()));
         UpdateCamera();
         seatHelpUntil=showControls?Time.realtimeSinceStartup+10f:0f;
@@ -477,8 +528,8 @@ public sealed partial class Mod:MelonMod
         if(!controls.Seated||ship==null)return;
         var feet=SeatExitFeet();
         if(feet==null){Notice(L10n.Pick("驾驶舱附近没有可站立的空位。","There is no room to stand near the pilot's seat."));return;}
-        cockpit.Release();controls.Stand();clickFrame=Time.frameCount;RestoreCamera();
-        GameManager.GetPlayerManagerComponent().SetControlMode(oldMode);
+        cockpit.Release();controls.Stand();clickFrame=Time.frameCount;
+        try{RestoreCamera();}finally{ReleaseSeatControl();}
         MovePlayerFeet(feet.Value);
         fps!.Angle=new Vector2(ship.Root.transform.eulerAngles.y,0);
         Notice(L10n.Pick("已离座，驾驶盘正在回中。","You left the seat. The yoke is returning to centre."));
@@ -506,6 +557,12 @@ public sealed partial class Mod:MelonMod
         return distance;
     }
     static void UpdateCamera()
+    {
+        if(!pilotViewDisplay.Ready)return;
+        try{UpdatePilotCamera();}
+        catch(Exception error){pilotViewDisplay.Failed(error);}
+    }
+    static void UpdatePilotCamera()
     {
         if(ship==null||seatCamera==null)return;
         var t=ship.Root.transform;
@@ -540,9 +597,16 @@ public sealed partial class Mod:MelonMod
         instrumentFocus.Leave();
         orbitFrame=-1;orbitClearance.Reset();
         pilotMap=null;
-        if(seatCamera!=null){seatCamera.transform.localPosition=oldCameraPosition;seatCamera.transform.localRotation=oldCameraRotation;}
+        try{if(seatCamera!=null)seatCamera.transform.SetLocalPositionAndRotation(oldCameraPosition,oldCameraRotation);}
+        catch(Exception error){pilotViewDisplay.Failed(error);}
         RestoreWeaponMask();
         seatCamera=null;
+    }
+    static void ReleaseSeatControl()
+    {
+        var owner=seatOwner;
+        if(owner!=null && owner.GetControlMode()==PlayerControlMode.Locked)owner.SetControlMode(oldMode);
+        seatOwner=null;
     }
     static void ReleasePlayer()
     {
@@ -550,8 +614,12 @@ public sealed partial class Mod:MelonMod
         CloseChartFocus();
         ResetImpactShake();
         climbing=Ladder.None;mounting=false;steppingOff=climbingOntoDeck=false;
-        if(controls.Seated){controls.Stand();RestoreCamera();var pm=GameManager.GetPlayerManagerComponent();if(pm!=null&&pm.GetControlMode()==PlayerControlMode.Locked)pm.SetControlMode(oldMode);}
-        if(aboard){if(capsule!=null){capsule.radius=oldRadius;capsule.slopeLimit=oldSlope;capsule.stepOffset=oldStep;}if(fps!=null)fps.GetCameraComponent().nearClipPlane=oldNear;}
+        if(controls.Seated){controls.Stand();try{RestoreCamera();}finally{ReleaseSeatControl();}}
+        if(aboard){
+            if(boardingCapsule!=null){boardingCapsule.radius=oldRadius;boardingCapsule.slopeLimit=oldSlope;boardingCapsule.stepOffset=oldStep;}
+            if(boardingCamera!=null)boardingCamera.nearClipPlane=oldNear;
+        }
+        boardingCamera=null;boardingCapsule=null;
         cockpit.Release();aboard=false;
         RestoreDeckAntialiasing();
         cabinEnvironment?.Leave();
@@ -642,10 +710,7 @@ public sealed partial class Mod:MelonMod
         cockpit.Release();climbing=Ladder.None;mounting=steppingOff=climbingOntoDeck=false;
         if(wasSeated)Cleanup(Stand);
         Cleanup(ReleasePlayer);
-        if(wasSeated)Cleanup(()=>{
-            var pm=GameManager.GetPlayerManagerComponent();
-            if(pm!=null && pm.GetControlMode()==PlayerControlMode.Locked)pm.SetControlMode(oldMode);
-        });
+        Cleanup(ReleaseSeatControl);
         controls.Stop();
         Cleanup(()=>cabinSnow?.Dispose());cabinSnow=null;
         Cleanup(()=>cabinFog?.Dispose());cabinFog=null;
@@ -670,7 +735,12 @@ public sealed partial class Mod:MelonMod
     }
     public override void OnGUI()
     {
-        if(!ready)return;
+        if(!ready || !hudDisplay.Ready)return;
+        try{DrawAirshipHud();}
+        catch(Exception error){hudStyle=null;hudFont=null;measuredHudText=null;hudDisplay.Failed(error);}
+    }
+    static void DrawAirshipHud()
+    {
         string text=Time.realtimeSinceStartup<messageUntil?message:"";
         if(chartFocused)text=chartHover??"";
         else if(LiveHull()&&!Paused()&&boiler?.Busy!=true){
@@ -686,17 +756,21 @@ public sealed partial class Mod:MelonMod
             if(!controls.ThirdPerson && (!OnLadder || CanAimFromLadder) && cockpit.ShowAimDot &&
                Event.current.type==EventType.Repaint && !NativeAimPointVisible())
             {
-                var previous=GUI.color;
                 float x=Screen.width*.5f, y=Screen.height*.5f;
-                GUI.color=new Color(0,0,0,.7f);
-                GUI.DrawTexture(new Rect(x-2.5f,y-2.5f,5,5),Texture2D.whiteTexture);
-                GUI.color=cockpit.Target!=null?new Color(.8f,1,.7f):new Color(1,1,1,.88f);
-                GUI.DrawTexture(new Rect(x-1.5f,y-1.5f,3,3),Texture2D.whiteTexture);
-                GUI.color=previous;
+                var dot=Texture2D.whiteTexture;
+                if(dot!=null){
+                    var previous=GUI.color;
+                    try{
+                        GUI.color=new Color(0,0,0,.7f);
+                        GUI.DrawTexture(new Rect(x-2.5f,y-2.5f,5,5),dot);
+                        GUI.color=cockpit.Target!=null?new Color(.8f,1,.7f):new Color(1,1,1,.88f);
+                        GUI.DrawTexture(new Rect(x-1.5f,y-1.5f,3,3),dot);
+                    }finally{GUI.color=previous;}
+                }
             }
         }
         if(string.IsNullOrEmpty(text))return;
-        try {
+        {
             if(hudStyle==null){hudFont=L10n.InterfaceFont(20);hudStyle=new GUIStyle(GUI.skin.label){font=hudFont,fontSize=20,alignment=TextAnchor.MiddleCenter,wordWrap=true};}
             float height=chartFocused?Math.Min(36,Screen.height*.085f):controls.Seated?96f:76f;
             float margin=chartFocused?4:40;
@@ -717,7 +791,7 @@ public sealed partial class Mod:MelonMod
                 GUI.contentColor=Color.white;
                 GUI.Label(bounds,content,hudStyle);
             }finally{GUI.contentColor=previousColor;}
-        }catch(Exception ex){if(!faulted)Fail(ex);}
+        }
     }
 
     static bool NativeAimPointVisible()

@@ -1,4 +1,4 @@
-TTAirship 1.1.1 for The Long Dark
+TTAirship 1.1.2 for The Long Dark
 
 The airship is a mobile base for Survival Mode. It comes with a workbench, a cooking stove and room for your supplies. Press Y inside the cabin to rearrange the furniture.
 
@@ -49,4 +49,4 @@ Ease thrust back to zero before you reach your landing site. Pulling the levers 
 
 Move the gas lever right to compress the gas and descend. Near the ground, return it to balance and watch your descent rate. A hard landing or a collision with a tree or rock can damage the machinery.
 
-Click the square inspection hatch low on the side of the boiler to repair mechanical integrity. Below 40%, available power falls with wear. Below 20%, the boiler stops producing steam. Repair to 20% to restart it or to 40% to restore full power. To repair the brakes, open the washroom door and use the hatch on the wall directly ahead. Each repair costs one piece of scrap metal and restores up to 20 percentage points.
+Click the square inspection hatch low on the side of the boiler to repair mechanical integrity. Below 40%, available power falls with wear. Below 20%, the boiler stops producing steam. Repair to 20% to restart it or to 40% to restore full power. To repair the brakes, open the washroom door and use the hatch on the wall directly ahead. Click the hatch to open the repair window. Confirm to spend one piece of scrap metal and restore up to 20 percentage points. Cancelling keeps your scrap metal.

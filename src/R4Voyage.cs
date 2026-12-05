@@ -44,18 +44,9 @@ public sealed partial class Mod
     {
         if(!aboard || ship?.Root==null || player==null || capsule==null)return false;
         if(controls.Seated || OnLadder)return true;
-        var feet=Feet();
-        var local=ship.Root.transform.InverseTransformPoint(feet);
-        var min=V(ship.Data.Bounds[0]);var max=V(ship.Data.Bounds[1]);
-        if(local.x<min.x-1 || local.x>max.x+1 || local.y<min.y-1 || local.y>max.y+1 ||
-           local.z<min.z-1 || local.z>max.z+1)return false;
-        float nearest=float.PositiveInfinity;
-        bool riding=true;
-        foreach(var hit in Physics.RaycastAll(feet+Vector3.up*.16f,Vector3.down,.40f,~0,QueryTriggerInteraction.Ignore)){
-            if(hit.collider==null || IsPlayer(hit.collider) || hit.normal.y<.4f || hit.distance>=nearest)continue;
-            nearest=hit.distance;riding=ship.Owns(hit.collider)||DeckOwns(hit.collider.transform);
-        }
-        return riding;
+        // Ground triggers and flight exits can run before the next regular boarding check.
+        // A cabin jump keeps its rider. Outside, the actual platform or furniture must be below.
+        return R4CabinShape.Contains(LocalFeet()+Vector3.up*.25f) || HasShipSupport(1.8f);
     }
     sealed record RiderPose(AirshipAsset Hull,Vector3 Local,Vector2 Angle);
     static void BeforeLoadingScreenCloses(bool __0)
@@ -76,8 +67,7 @@ public sealed partial class Mod
                GameManager.GetPlayerManagerComponent()==null || GameManager.GetPlayerObject()==null ||
                GameManager.GetVpFPSCamera()?.GetCameraComponent()==null ||
                GameManager.GetTimeOfDayComponent()==null || GameManager.GetWeatherComponent()==null)return;
-            BindPlayer();
-            if(player!=null && motor!=null && capsule!=null)EnterVoyageRegion();
+            EnterVoyageRegion();
         }catch(IOException ex) when(scene.Length==0){
             MelonLogger.Warning($"正在等待读取飞艇存档：{ex.Message}");
         }catch(Exception ex){Fail(ex);}
@@ -97,7 +87,7 @@ public sealed partial class Mod
         if(pose==null || !awaitingLatePlacement || !aboard || ship!=pose.Hull || !LiveHull())return;
         motor!.SetPosition(pose.Hull.Root.transform.TransformPoint(pose.Local));
         fps!.Angle=pose.Angle;
-        if(controls.Seated)GameManager.GetPlayerManagerComponent().SetControlMode(PlayerControlMode.Locked);
+        if(controls.Seated && seatOwner!=null)seatOwner.SetControlMode(PlayerControlMode.Locked);
         Physics.SyncTransforms();
     }
     static void AfterNativeGround(RiderPose? __state)=>ReturnLateRider(__state);
@@ -170,10 +160,10 @@ public sealed partial class Mod
 
     static void EnterVoyageRegion()
     {
+        if(!BindPlayer() || fps!.GetCameraComponent()==null)return;
         if(scene.Length>0 && voyage.Passage==null && voyage.ParkedIn(scene) is {} parked)parked.Aboard=false;
         DisposeShip();buildingArrival=null;cargoRestorePending=false;
         scene=GameManager.m_ActiveScene;regionFrame=Time.frameCount;stablePlacementFrames=0;
-        BindPlayer();
         EnterCargoRegion(scene);
         R4IronRoad.Reset();
         airways=R4AirRoutes.From(scene);approachHint="";nextArrivalPosition=null;
@@ -216,18 +206,23 @@ public sealed partial class Mod
         if(deferredGate!=null && Time.unscaledTime<nextGateRetry)return;
         if(!RidingHull()){ClearDeferredGate();return;}
         boiler?.ClosePanels();
-        CloseMapForPassage();
-        if(Paused())return;
+        if(!CloseMapForPassage() || Paused())return;
         DepartAirway(endpoint,R4AirRoutes.LateralOffset(endpoint,center));
     }
 
     static float Bearing(Vector3 forward)=>Mathf.Atan2(forward.x,forward.z)*Mathf.Rad2Deg;
 
     static void ClearDeferredGate(){deferredGate=null;deferredReason="";}
-    static void DeferGate(R4AirRoutes.Endpoint endpoint,string reason)
+    static void DeferGate(R4AirRoutes.Endpoint endpoint,string reason,bool retry=true)
     {
-        if(deferredGate!=endpoint || deferredReason!=reason)Notice(reason+L10n.Pick(" 留在出口即可自动重试。"," Stay at the exit to try again automatically."));
-        deferredGate=endpoint;deferredReason=reason;nextGateRetry=Time.unscaledTime+1;
+        bool wasRetrying=!float.IsPositiveInfinity(nextGateRetry);
+        if(deferredGate!=endpoint || deferredReason!=reason || retry!=wasRetrying){
+            var hint=retry ? L10n.Pick(" 留在出口即可自动重试。"," Stay at the exit to try again automatically.")
+                           : L10n.Pick(" 处理后驶出出口范围，再驶入即可重试。"," Once resolved, leave the crossing area and fly back in to try again.");
+            Notice(reason+hint);
+        }
+        deferredGate=endpoint;deferredReason=reason;
+        nextGateRetry=retry ? Time.unscaledTime+1 : float.PositiveInfinity;
     }
 
     static void DepartAirway(R4AirRoutes.Endpoint endpoint,float lateral)
@@ -239,7 +234,7 @@ public sealed partial class Mod
             var passage=new R4Passage{Id=endpoint.Id,Destination=endpoint.Destination,Lateral=lateral,Height=hull.position.y-endpoint.Gate.Y,
                 HeadingOffset=Mathf.DeltaAngle(Bearing(U(endpoint.Outward)),hull.eulerAngles.y)};
             var state=CaptureDepartureState(passage,true);
-            if(!ReadyToTravelWithCargo(state,out string why)){DeferGate(endpoint,why);return;}
+            if(!ReadyToTravelWithCargo(state,out string why,out bool retry)){DeferGate(endpoint,why,retry);return;}
             if(chartFocused)CloseChartFocus();
             voyage.Begin(scene,state,passage);
             issuedTravel=true;departureSealed=false;nativePlacedRegion="";approachHint="";cockpit.Release();
@@ -274,9 +269,9 @@ public sealed partial class Mod
         // latest state on the same main-thread callback that requests the new scene.
         if(!RidingHull())throw new InvalidOperationException(L10n.Pick("人物已离艇。","You are no longer aboard."));
         boiler?.ClosePanels();
-        CloseMapForPassage();
+        if(!CloseMapForPassage())return L10n.Pick("请先关闭地图。","Close the map before crossing.");
         var state=CaptureDepartureState(passage,true);
-        if(!ReadyToTravelWithCargo(state,out string why))return why;
+        if(!CommitCargoForTravel(state,out string why))return why;
         voyage.Park(scene,state);
         departureSealed=true;
         return null;
@@ -286,6 +281,7 @@ public sealed partial class Mod
     {
         issuedTravel=departureSealed=false;
         if(scene!=endpoint.Scene || scene!=GameManager.m_ActiveScene)return;
+        CancelCargoHandoff();
         if(voyage.Passage is {} cancelled){
             voyage.Passage=null;
             try{
@@ -303,7 +299,7 @@ public sealed partial class Mod
         if(awaitingLatePlacement){
             if(!NativePlacementComplete())return true;
             awaitingLatePlacement=false;
-            if(controls.Seated)GameManager.GetPlayerManagerComponent().SetControlMode(PlayerControlMode.Locked);
+            if(controls.Seated && seatOwner!=null)seatOwner.SetControlMode(PlayerControlMode.Locked);
         }
         if(voyage.Passage is not {} passage)return false;
         var source=voyage.Vessel??throw new InvalidDataException("转场记录缺少飞艇。");
@@ -329,14 +325,15 @@ public sealed partial class Mod
         buildingArrival=arriving;
         Restore(arriving);
         RestorePilotView(passage);
-        voyage.Land(scene,arriving);buildingArrival=null;issuedTravel=departureSealed=false;
-        Notice(string.Format(L10n.Pick("已飞入{0}。","Entered {0}."),RegionName(scene)));return false;
+        voyage.Land(scene,arriving);CompleteCargoHandoff();buildingArrival=null;issuedTravel=departureSealed=false;
+        Notice(string.Format(L10n.Pick("已飞入{0}。","Entered {0}."),RegionName(scene))+ConsumeCargoDepartureNote());return false;
     }
 
     static bool NativePlacementComplete()
     {
         var pm=GameManager.GetPlayerManagerComponent();
-        if(pm==null || pm.m_DoTeleportAfterSceneLoad || pm.m_TeleportPending || pm.m_StickPlayerToGroundDelay>=0){
+        if(pm==null || fps==null || fps.GetCameraComponent()==null ||
+           pm.m_DoTeleportAfterSceneLoad || pm.m_TeleportPending || pm.m_StickPlayerToGroundDelay>=0){
             stablePlacementFrames=0;return false;
         }
         return nativePlacedRegion==scene || (!Paused() && ++stablePlacementFrames>8);

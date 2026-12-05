@@ -18,7 +18,8 @@ internal sealed class R4CabinFixtures
         Dictionary<string,int[]> HullLampFaces,Dictionary<string,float[]> LampFinishes,byte[] LitOpal,R4RoomHighlights.Window[] Windows);
     static readonly Lazy<Pack> art=new(Read);
     internal static int[] OmittedFaces(string name)=>art.Value.HullLampFaces.TryGetValue(name,out var faces)?faces:Array.Empty<int>();
-    readonly Circuit[] circuits={new(),new(),new(),new(),new()};
+    readonly Circuit[] circuits={new("驾驶舱灯"),new("大厅灯"),new("卧室灯"),new("卫生间灯"),new("走廊灯")};
+    readonly R4Presentation spotDisplay=new("探照灯"),spotAir=new("探照灯雾光"),thermometerDisplay=new("舱温表");
     readonly Material glass,litGlass,searchlightGlass,litSearchlightGlass;
     readonly List<Light> searchlights=new();
     readonly List<Renderer> searchlightLenses=new();
@@ -29,11 +30,13 @@ internal sealed class R4CabinFixtures
     Transform hornCap=null!,searchlightCap=null!;
     float hornTravel,searchlightTravel;
     bool finishHornPress;
-    readonly R4LampDisplay collision;
+    readonly R4LampDisplay? collision;
     float columnFraction=float.NaN;
 
     sealed class Circuit
     {
+        internal readonly R4Presentation Display;
+        internal Circuit(string name)=>Display=new(name);
         internal readonly List<Light> Sources=new();
         internal Transform Rocker=null!;
         internal Quaternion Rest;
@@ -105,24 +108,25 @@ internal sealed class R4CabinFixtures
         finish.SetFloat("_Metallic",.18f);
         // TLD's shipped "Standard" only exposes _Color and _MainTex. Its
         // compiled deferred program has no Unity Standard emission variant.
-        var glowingAtlas=new Texture2D(128,256,TextureFormat.RGBAHalf,false,true){name="R4 illuminated opal atlas",
+        var glowingAtlas=new Texture2D(128,256,TextureFormat.RGBAHalf,false,true){name="R4 illuminated opal atlas",hideFlags=HideFlags.DontUnloadUnusedAsset,
             wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Bilinear};
         own(glowingAtlas);
         glowingAtlas.LoadRawTextureData(new Il2CppStructArray<byte>(pack.LitOpal));
         glowingAtlas.Apply(false,true);
-        litGlass=new Material(Shader.Find("Unlit/Texture")){name="R4 opal · on",mainTexture=glowingAtlas};
+        litGlass=new Material(Shader.Find("Unlit/Texture")){name="R4 opal · on",mainTexture=glowingAtlas,hideFlags=HideFlags.DontUnloadUnusedAsset};
         own(litGlass);
         searchlightGlass=artKit.Surface;
+        searchlightGlass.hideFlags|=HideFlags.DontUnloadUnusedAsset;
         // The new lens has its own authored UVs. An unlit HDR swatch supplies
         // the powered state without mapping the old ceiling-glass atlas.
-        var searchlightRadiance=new Texture2D(1,1,TextureFormat.RGBAHalf,false,true);
+        var searchlightRadiance=new Texture2D(1,1,TextureFormat.RGBAHalf,false,true){hideFlags=HideFlags.DontUnloadUnusedAsset};
         own(searchlightRadiance);
         var texel=new float[]{2.85f,2.20f,1.43f,1f}
             .SelectMany(value=>BitConverter.GetBytes(BitConverter.HalfToUInt16Bits((Half)value))).ToArray();
         searchlightRadiance.LoadRawTextureData(new Il2CppStructArray<byte>(texel));
         searchlightRadiance.Apply(false,true);
         litSearchlightGlass=new Material(Shader.Find("Unlit/Texture")){
-            name="R4 searchlight · on",mainTexture=searchlightRadiance};
+            name="R4 searchlight · on",mainTexture=searchlightRadiance,hideFlags=HideFlags.DontUnloadUnusedAsset};
         own(litSearchlightGlass);
         var specular=R4EquipmentShader.Specular;
         var housingShader=specular!=null ? specular : Shader.Find("Legacy Shaders/VertexLit");
@@ -158,6 +162,7 @@ internal sealed class R4CabinFixtures
             m.Name.StartsWith("corridor wall lamp / ",StringComparison.Ordinal))
             .ToDictionary(m=>m.Name,m=>Housing(m.Material));
         glass=lampMaterials["ceiling lamp / HW07P / 暖象牙乳玻璃"];
+        glass.hideFlags|=HideFlags.DontUnloadUnusedAsset;
         Transform Child(string name,Vector3 position){
             var part=new GameObject("R4 "+name);
             part.transform.SetParent(root,false);
@@ -224,8 +229,9 @@ internal sealed class R4CabinFixtures
             }
         }
         column=fluid??throw new InvalidDataException("R4 thermometer column missing");
-        collision=new R4LampDisplay(lens??throw new InvalidDataException("R4 collision lens missing"),"warning.collision",warningFinishes,
+        if(lens!=null)collision=new R4LampDisplay(lens,"warning.collision",warningFinishes,
             useTexturedGrey:artKit.Has("collision annunciator lens"));
+        else MelonLoader.MelonLogger.Warning("Airship collision warning lens is missing.");
         Light AddLight(List<Light> sources,string name,Vector3 point,float radius,float intensity,Color color,
             Vector3 direction=default,float outer=0,float inner=0,bool castsShadows=true,bool publicRoom=false){
             var mounting=Child(name,point);
@@ -304,7 +310,11 @@ internal sealed class R4CabinFixtures
         searchlightTravel=next;
     }
 
-    internal void ReleaseWindowGlow()=>highlights.Dispose();
+    internal void ReleaseWindowGlow()
+    {
+        try{highlights.Dispose();}
+        catch(Exception error){MelonLoader.MelonLogger.Warning("清理飞艇夜窗绘制时发生错误。\n"+error);}
+    }
     internal static IEnumerable<(int Circuit,Vector3 Position)> EntranceLights()
     {
         foreach(var lamp in art.Value.Lamps)
@@ -319,23 +329,27 @@ internal sealed class R4CabinFixtures
 
     internal void UpdateAtmosphere(Camera? view,float daylight,float weather,Func<Collider?,bool> outside)
     {
-        if(searchlightsOn==true)atmosphere.Update(view,daylight,weather,outside);
+        if(searchlightsOn==true && spotAir.Ready)try{atmosphere.Update(view,daylight,weather,outside);}
+        catch(Exception error){spotAir.Failed(error);}
         highlights.Update(daylight);
     }
 
     void SetLight(int index,bool on)
     {
         var c=circuits[index];
-        if(c.State==on)return;
-        c.State=on;
-        highlights.SetPower(index,on);
-        foreach(var light in c.Sources)light.enabled=on;
-        foreach(var globe in c.Globes)globe.sharedMaterial=on ? litGlass : glass;
-        // The light is inside the diffuser. Let light leave its own fitting,
-        // while ceilings, doors, bulkheads and furnishings still cast shadows.
-        foreach(var surface in c.Fixture)
-            surface.shadowCastingMode=on ? ShadowCastingMode.Off : ShadowCastingMode.On;
-        c.Rocker.localRotation=c.Rest*Quaternion.AngleAxis(on ? -15f : 15f,Vector3.right);
+        if(c.State==on || !c.Display.Ready)return;
+        c.State=null;
+        try{
+            highlights.SetPower(index,on);
+            foreach(var light in c.Sources)light.enabled=on;
+            foreach(var globe in c.Globes)globe.sharedMaterial=on ? litGlass : glass;
+            // The light is inside the diffuser. Let light leave its own fitting,
+            // while ceilings, doors, bulkheads and furnishings still cast shadows.
+            foreach(var surface in c.Fixture)
+                surface.shadowCastingMode=on ? ShadowCastingMode.Off : ShadowCastingMode.On;
+            c.Rocker.localRotation=c.Rest*Quaternion.AngleAxis(on ? -15f : 15f,Vector3.right);
+            c.State=on;
+        }catch(Exception error){c.Display.Failed(error);}
     }
 
     void SetSearchlights(bool on)
@@ -345,10 +359,11 @@ internal sealed class R4CabinFixtures
             searchlightTravel=on?1f:0f;
             searchlightCap.localPosition=Vector3.down*(searchlightTravel*.008f);
         }
-        searchlightsOn=on;
+        searchlightsOn=null;
         foreach(var light in searchlights)light.enabled=on;
         foreach(var lens in searchlightLenses)lens.sharedMaterial=on ? litSearchlightGlass : searchlightGlass;
         if(!on)atmosphere.Clear();
+        searchlightsOn=on;
     }
 
     internal void Update(bool cockpitLight,bool hallLight,bool bedroomLight,bool bathroomLight,bool corridorLight,bool searchlights,
@@ -359,12 +374,12 @@ internal sealed class R4CabinFixtures
         SetLight(2,bedroomLight);
         SetLight(3,bathroomLight);
         SetLight(4,corridorLight);
-        SetSearchlights(searchlights);
+        if(spotDisplay.Ready)try{SetSearchlights(searchlights);}catch(Exception error){spotDisplay.Failed(error);}
         float level=float.IsFinite(cabinCelsius) ? Mathf.Clamp01((cabinCelsius+80f)/140f) : 0;
-        if(level!=columnFraction){
-            columnFraction=level;
+        if(level!=columnFraction && thermometerDisplay.Ready)try{
             column.localScale=new Vector3(1,1,level);
-        }
-        collision.Update(collisionWarning,Time.time);
+            columnFraction=level;
+        }catch(Exception error){thermometerDisplay.Failed(error);}
+        collision?.Update(collisionWarning,Time.time);
     }
 }

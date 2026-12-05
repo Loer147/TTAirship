@@ -41,23 +41,32 @@ public sealed partial class Mod
     {
         if(Time.realtimeSinceStartup<nextBoardingContact)return;
         nextBoardingContact=Time.realtimeSinceStartup+.12f;
+        if(aboard){
+            if(!RidingHull())ReleasePlayer();
+            return;
+        }
         var feet=LocalFeet();
         bool entrance=feet.x>=-5.84f && feet.x<=-3.05f && Mathf.Abs(feet.z-14.245f)<1f;
-        if(!aboard && (!entrance || feet.y<-.28f || feet.y>.5f))return;
-        if(aboard && feet.x> -5.8f && feet.y>-.42f)return;
+        if(entrance && feet.y>=-.28f && feet.y<=.5f && HasShipSupport(.45f))Board();
+    }
+    static bool HasShipSupport(float distance)
+    {
         var origin=Feet()+Vector3.up*.20f;
-        int count=Physics.RaycastNonAlloc(origin,Vector3.down,lookHits,.45f,~0,QueryTriggerInteraction.Ignore);
-        if(count==lookHits.Length)return;
+        var hits=lookHits;
+        int count=Physics.RaycastNonAlloc(origin,Vector3.down,hits,distance,~0,QueryTriggerInteraction.Ignore);
+        if(count==hits.Length){
+            hits=Physics.RaycastAll(origin,Vector3.down,distance,~0,QueryTriggerInteraction.Ignore);
+            count=hits.Length;
+        }
         float best=float.PositiveInfinity;
         Collider? floor=null;
         for(int i=0;i<count;i++){
-            var hit=lookHits[i];
-            if(hit.collider==null || IsPlayer(hit.collider) || hit.normal.y<.5f || hit.distance>=best)continue;
+            var hit=hits[i];
+            if(hit.collider==null || IsPlayer(hit.collider) || !CollidesWithPlayer(hit.collider) ||
+                hit.normal.y<.5f || hit.distance>=best)continue;
             floor=hit.collider;best=hit.distance;
         }
-        if(floor==null)return;
-        if(!aboard && ship!.Owns(floor))Board();
-        else if(aboard && External(floor))ReleasePlayer();
+        return floor!=null && !External(floor);
     }
 
     static void ToggleBoardingDoor()

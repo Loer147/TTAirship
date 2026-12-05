@@ -15,6 +15,7 @@ internal sealed partial class AirshipAsset
     {
         roomPlaqueMaterial = finishes.Get("通道 / 搪瓷门牌");
         englishRoomPlaques = roomPlaqueMaterial.mainTexture;
+        englishRoomPlaques.hideFlags |= HideFlags.DontUnloadUnusedAsset;
         using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("TTAirship.R4RoomPlaques.zh.bc1.gz")
             ?? throw new InvalidDataException("Missing Chinese room plaques");
         using var gzip = new GZipStream(stream, CompressionMode.Decompress);
@@ -23,6 +24,7 @@ internal sealed partial class AirshipAsset
         chineseRoomPlaques = new Texture2D(englishRoomPlaques.width, englishRoomPlaques.height, TextureFormat.DXT1, true, false)
         {
             name = "舱室搪瓷标牌（中文）",
+            hideFlags = HideFlags.DontUnloadUnusedAsset,
             wrapMode = englishRoomPlaques.wrapMode,
             filterMode = englishRoomPlaques.filterMode,
             anisoLevel = englishRoomPlaques.anisoLevel

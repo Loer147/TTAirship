@@ -18,6 +18,7 @@ internal sealed class R4CockpitHardware
     readonly MeshRenderer lens;
     readonly Material darkLens,litLens;
     bool? linked;
+    readonly R4Presentation lensDisplay=new("同步按钮指示灯");
 
     static Pack Read()
     {
@@ -49,13 +50,13 @@ internal sealed class R4CockpitHardware
         artKit.Labels.Bind("cockpit",enamel,atlas);
         enamel.SetFloat("_Metallic",.16f);
         enamel.SetFloat("_Glossiness",.36f);
-        darkLens=new Material(artKit.Surface){name="R4 latching synchronizer lens",color=new Color(.65f,.59f,.38f)};
+        darkLens=new Material(artKit.Surface){name="R4 latching synchronizer lens",color=new Color(.65f,.59f,.38f),hideFlags=HideFlags.DontUnloadUnusedAsset};
         own(darkLens);
-        var signal=new Texture2D(1,1,TextureFormat.RGBA32,false,true){name="R4 amber synchronizer"};
+        var signal=new Texture2D(1,1,TextureFormat.RGBA32,false,true){name="R4 amber synchronizer",hideFlags=HideFlags.DontUnloadUnusedAsset};
         own(signal);
         signal.SetPixel(0,0,new Color(.94f,.62f,.155f,1));
         signal.Apply(false,true);
-        litLens=new Material(Shader.Find("Unlit/Texture")){name="R4 powered synchronizer",mainTexture=signal};
+        litLens=new Material(Shader.Find("Unlit/Texture")){name="R4 powered synchronizer",mainTexture=signal,hideFlags=HideFlags.DontUnloadUnusedAsset};
         own(litLens);
         foreach(var spec in pack.Wheels){
             var wheel=nodes[spec.Node];
@@ -122,9 +123,11 @@ internal sealed class R4CockpitHardware
 
     internal void SetLinked(bool on)
     {
-        if(linked==on)return;
-        linked=on;
-        cap.localPosition=on ? Vector3.down*.008f : Vector3.zero;
-        lens.sharedMaterial=on ? litLens : darkLens;
+        if(linked==on || !lensDisplay.Ready)return;
+        try{
+            cap.localPosition=on ? Vector3.down*.008f : Vector3.zero;
+            lens.sharedMaterial=on ? litLens : darkLens;
+            linked=on;
+        }catch(Exception error){linked=null;lensDisplay.Failed(error);}
     }
 }

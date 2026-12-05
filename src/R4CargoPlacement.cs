@@ -4,6 +4,7 @@ using Il2CppTLD.Gameplay;
 using Il2CppTLD.Placement;
 using MelonLoader;
 using UnityEngine;
+using static TTAirship.AirshipAsset;
 
 namespace TTAirship;
 
@@ -18,8 +19,6 @@ public sealed partial class Mod
                 postfix:after==null?null:new HarmonyMethod(typeof(Mod),after){priority=HarmonyLib.Priority.Last});
         }
         Hook(typeof(PlayerManager),"StartPlaceMesh",nameof(CanStartMovingCargo),nameof(CargoMeshStarted),typeof(GameObject),typeof(float),typeof(PlaceMeshFlags),typeof(PlaceMeshRules));
-        Hook(typeof(Panel_Container),"CanMoveItemToInventory",null,nameof(CanTakePackedCabinet),typeof(InventoryGridDataItem));
-        Hook(typeof(DecorationItem),"AllowedInInventory",null,nameof(CanTakeCabinet));
         Hook(typeof(PlayerManager),"DoPositionCheck",nameof(CargoBeforePositionCheck),nameof(CargoAfterPositionCheck));
         Hook(typeof(PlayerManager),"CalculateGhostedMeshValidPosition",nameof(CargoObservePlacementHit),null,typeof(RaycastHit));
         Hook(typeof(PlayerManager),"IsHitPointOutOfBounds",nameof(CargoObservePlacementHit),null,typeof(RaycastHit));
@@ -31,10 +30,10 @@ public sealed partial class Mod
         Hook(typeof(GearItem),"Drop",null,nameof(CargoGearDropped),typeof(int),typeof(bool),typeof(bool),typeof(bool));
         Hook(typeof(PlayerManager),"DropRigidBody",null,nameof(CargoHandDropped),typeof(GameObject),typeof(bool));
         Hook(typeof(Inventory),"SpawnNewDroppedDecorationStorage",null,nameof(CargoDecorationBoxDropped),typeof(Transform),typeof(string).MakeByRefType());
-        Hook(typeof(Inventory),"AddGear",null,nameof(CargoGearInInventory),typeof(GearItem),typeof(bool));
-        Hook(typeof(Inventory),"AddDecoration",null,nameof(CargoDecorInInventory),typeof(DecorationItem),typeof(PlayerManager.InventoryInstantiateFlags));
-        Hook(typeof(Container),"AddGear",null,nameof(CargoGearInContainer),typeof(GearItem));
-        Hook(typeof(Container),"AddDecorationItem",null,nameof(CargoDecorInContainer),typeof(DecorationItem));
+        Hook(typeof(Inventory),"AddGear",nameof(CargoBeforeTransfer),nameof(CargoGearInInventory),typeof(GearItem),typeof(bool));
+        Hook(typeof(Inventory),"AddDecoration",nameof(CargoBeforeTransfer),nameof(CargoDecorInInventory),typeof(DecorationItem),typeof(PlayerManager.InventoryInstantiateFlags));
+        Hook(typeof(Container),"AddGear",nameof(CargoBeforeTransfer),nameof(CargoGearInContainer),typeof(GearItem));
+        Hook(typeof(Container),"AddDecorationItem",nameof(CargoBeforeTransfer),nameof(CargoDecorInContainer),typeof(DecorationItem));
         Hook(typeof(PlayerManager),"set_m_ItemInHands",null,nameof(CargoInHands),typeof(GearItem));
         Hook(typeof(BreakDown),"DoBreakDown",nameof(CargoBeforeBreakdown),nameof(CargoAfterBreakdown),typeof(bool));
         var perfect=AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a=>a.GetName().Name=="PerfectPlacement");
@@ -166,21 +165,32 @@ public sealed partial class Mod
         else MelonCoroutines.Start(CargoAfterDropFrame(__result.gameObject,ship));
     }
 
+    static bool CargoBeforeTransfer(Component __0)=>hydratingCargo || __0==null || CanStartMovingCargo(__0.gameObject);
+
     static bool CanStartMovingCargo(GameObject __0)
     {
-        if(!R4CargoPayload.ContainsWaitingBin(__0))return true;
-        Notice(L10n.Pick("柜内物品正在恢复，请稍后再搬动柜子。","The cabinet's contents are being restored. Wait a moment before moving it."));
+        if(hydratingCargo || !R4CargoPayload.ContainsWaitingBin(__0))return true;
+        var vessel=ship;
+        if(vessel?.Root==null || scene!=GameManager.m_ActiveScene)return false;
+        var hull=vessel.Root.transform;
+        Action KeepAboard(R4CargoPayload.PackedDecoration member,Vector3 world){
+            var local=hull.InverseTransformPoint(world);
+            if(!R4CabinShape.Envelope.Contains(local))local=V(vessel.Data.EntryFeet);
+            var row=new R4CargoPose{Key=member.Key,Payload=member.Item.ForDeck(member.Key),Position=A(local),
+                Rotation=new[]{0f,0f,0f,1f},LastWorld=A(hull.TransformPoint(local)),LastRotation=CargoArray(hull.rotation)};
+            missingCargo.Add(row);
+            return ()=>missingCargo.Remove(row);
+        }
+        hydratingCargo=true;
+        try{
+            if(R4CargoPayload.ReleaseWaitingCabinet(__0,KeepAboard)){
+                Notice(L10n.Pick("未恢复的柜内物资已留在船上，恢复后可在原柜摆放处领取。","Pending contents stayed aboard and will appear where the cabinet stood."));
+                return true;
+            }
+        }catch(Exception ex){MelonLogger.Warning(ex.Message);}
+        finally{hydratingCargo=false;}
+        Notice(L10n.Pick("柜内物资尚未转交飞艇，这次搬动已取消。","The cabinet stayed in place because its contents could not be transferred aboard."));
         return false;
-    }
-
-    static void CanTakePackedCabinet(InventoryGridDataItem __0,ref bool __result)
-    {
-        if(__result && R4CargoPayload.ContainsWaitingBin(__0?.m_DecorationItem?.gameObject??__0?.m_GearItem?.gameObject))__result=false;
-    }
-
-    static void CanTakeCabinet(DecorationItem __instance,ref bool __result)
-    {
-        if(__result && R4CargoPayload.ContainsWaitingBin(__instance.gameObject))__result=false;
     }
 
     static bool CargoBeforeBreakdown(BreakDown __instance,out GameObject? __state)

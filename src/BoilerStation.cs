@@ -35,15 +35,17 @@ internal sealed partial class BoilerStation : IDisposable
     R4PendingFuel? pendingFuel;
     FireSaveDataProxy? dampedFire;
     float pendingHeat;
-    enum MenuRequest { None, Fire, Snow, BoilerRepair, BrakeRepair }
+    enum MenuRequest { None, Fire, Snow }
     Panel_Confirmation? repairPanel;
     Panel_Confirmation.ConfirmationRequest? repairRequest;
     bool servicingBrakes;
     int repairStock;
     string repairText="";
+    int openingRepairFrame=-1;
     static BoilerStation? active;
     MenuRequest requestedMenu;
     int requestFrame;
+    float requestTime;
     Vector3 requestLocation;
 
     Panel_PickWater? picker;
@@ -76,6 +78,8 @@ internal sealed partial class BoilerStation : IDisposable
         PatchOil(harmony);
         harmony.Patch(AccessTools.Method(typeof(Panel_Confirmation),"ShowCurrentConfirmation"),
             postfix:new HarmonyMethod(typeof(BoilerStation),nameof(ShowRepairDetails)));
+        harmony.Patch(AccessTools.Method(typeof(Panel_Confirmation),nameof(Panel_Confirmation.OnConfirm)),
+            prefix:new HarmonyMethod(typeof(BoilerStation),nameof(AllowRepairConfirmation)));
         harmony.Patch(AccessTools.Method(typeof(Panel_FireStart),nameof(Panel_FireStart.OnStartFire)),
             prefix:new HarmonyMethod(typeof(BoilerStation),nameof(AllowIgnition)));
         harmony.Patch(AccessTools.Method(typeof(Fire),"GetWeatherAdjustedElapsedDuration"),
@@ -185,11 +189,22 @@ internal sealed partial class BoilerStation : IDisposable
 
     void InstallStove()
     {
-        if(attempted || !stoveAsset.IsDone || disposed)return;
+        if(attempted || disposed)return;
+        bool valid=stoveAsset.IsValid();
+        if(valid && !stoveAsset.IsDone)return;
         attempted=true;
-        if(stoveAsset.Status!=AsyncOperationStatus.Succeeded || stoveAsset.Result==null) {
+        if(!valid || stoveAsset.Status!=AsyncOperationStatus.Succeeded || stoveAsset.Result==null) {
             MelonLogger.Error("TTAirship: original potbelly stove prefab unavailable.");return;
         }
+        try{InstallStoveDonor();}
+        catch(Exception ex){
+            RemoveStoveDonor();
+            MelonLogger.Warning($"TTAirship: could not set up the boiler firebox. {ex}");
+        }
+    }
+
+    void InstallStoveDonor()
+    {
         // Configure the entire donor before Awake. Its native Fire, HeatSource,
         // lights, particles, audio and camera markers all refer to their own clone.
         holder=new GameObject("飞艇锅炉 · 原版炉膛");
@@ -238,6 +253,7 @@ internal sealed partial class BoilerStation : IDisposable
         if(Busy || disposed)return;
         requestedMenu=request;
         requestFrame=Time.frameCount;
+        requestTime=Time.unscaledTime;
         requestLocation=parent.InverseTransformPoint(GameManager.GetPlayerTransform().position);
     }
 
@@ -246,22 +262,24 @@ internal sealed partial class BoilerStation : IDisposable
         // Leave the opening click with the lid instead of also submitting a newly shown panel.
         if(requestedMenu==MenuRequest.None || Busy || Time.frameCount==requestFrame)return;
         var player=GameManager.GetPlayerTransform();
-        bool repair=requestedMenu is MenuRequest.BrakeRepair or MenuRequest.BoilerRepair;
-        if(player==null || !repair && (parent.InverseTransformPoint(player.position)-requestLocation).sqrMagnitude>2.25f ||
+        if(player==null || (parent.InverseTransformPoint(player.position)-requestLocation).sqrMagnitude>2.25f ||
            Input.GetKeyDown(KeyCode.Escape)){requestedMenu=MenuRequest.None;return;}
         if(GameManager.m_IsPaused || !InputManager.GetApplicationHasFocus() || InterfaceManager.IsOverlayActiveImmediate())return;
-        if(repair){
-            if(!Input.GetMouseButton(0))OpenRepair(requestedMenu==MenuRequest.BrakeRepair);
-        }else if(requestedMenu==MenuRequest.Fire)OpenFire();else OpenSnow();
+        if(requestedMenu==MenuRequest.Fire)OpenFire();else OpenSnow();
     }
 
     void OpenFire()
     {
-        if(!stoveAsset.IsDone)return;
-        if(stoveAsset.Status!=AsyncOperationStatus.Succeeded || stove==null || fire==null){
+        if(attempted && (stove==null || fire==null)){
             requestedMenu=MenuRequest.None;Notice(L10n.Pick("原版炉膛资源未能加载。","The game's firebox could not be loaded."));return;
         }
-        if(!fire.m_StartHasBeenCalled || pendingFire!=null)return;
+        // Loading continues even if this particular click times out. A stalled
+        // native panel or delayed fire must not open unexpectedly minutes later.
+        if(Time.unscaledTime-requestTime>=10f){
+            requestedMenu=MenuRequest.None;
+            Notice(L10n.Pick("炉膛暂未就绪，请稍后再试。","The firebox is not ready yet. Try again in a moment."));return;
+        }
+        if(fire==null || !fire.m_StartHasBeenCalled || pendingFire!=null)return;
         if(fire.CanFeedFire()) {
             var panel=InterfaceManager.GetPanel<Panel_FeedFire>();
             if(panel==null)return;
@@ -387,8 +405,23 @@ internal sealed partial class BoilerStation : IDisposable
         } catch {snowActive=false;snowPanel=null;throw;}
     }
 
-    internal void Repair()=>Request(MenuRequest.BoilerRepair);
-    internal void RepairBrakes()=>Request(MenuRequest.BrakeRepair);
+    internal void Repair()=>OpenRepair(false);
+    internal void RepairBrakes()=>OpenRepair(true);
+
+    // The native dialog owns all input immediately. Only its submit action needs
+    // to ignore the mouse press that opened it, including that press's release.
+    bool OpeningRepairClick()
+    {
+        if(openingRepairFrame<0)return false;
+        if(Time.frameCount==openingRepairFrame)return true;
+        if(!Input.GetMouseButtonDown(0) && (Input.GetMouseButton(0) || Input.GetMouseButtonUp(0)))return true;
+        openingRepairFrame=-1;
+        return false;
+    }
+
+    static bool AllowRepairConfirmation(Panel_Confirmation __instance)=>
+        active?.repairRequest is not {} request || active.repairPanel!=__instance ||
+        __instance.GetCurrentConfirmationRequest()?.Pointer!=request.Pointer || !active.OpeningRepairClick();
 
     static void ShowRepairDetails(Panel_Confirmation __instance)
     {
@@ -437,10 +470,13 @@ internal sealed partial class BoilerStation : IDisposable
 
     void OpenRepair(bool brakes)
     {
+        if(Busy || disposed)return;
         requestedMenu=MenuRequest.None;
         var panel=InterfaceManager.GetPanel<Panel_Confirmation>();
         if(panel==null){Notice(L10n.Pick("无法打开检修面板。","The service panel could not be opened."));return;}
-        int count=GameManager.GetInventoryComponent().GetNumGearWithName(Scrap);
+        var inventory=GameManager.GetInventoryComponent();
+        if(inventory==null){Notice(L10n.Pick("无法读取背包，检修已取消。","Inventory unavailable. Repair cancelled."));return;}
+        int count=inventory.GetNumGearWithName(Scrap);
         float health=brakes?plant.BrakeIntegrity:plant.Integrity;
         bool canRepair=health<100 && count>0;
         servicingBrakes=brakes;repairStock=count;
@@ -458,6 +494,7 @@ internal sealed partial class BoilerStation : IDisposable
             repairRequest=null;repairPanel=null;
             ConfirmRepair(brakes);
         });
+        openingRepairFrame=Time.frameCount;
         repairRequest=request;repairPanel=panel;
         try{panel.QueueConfirmation(request);ShowRepairDetails(panel);}
         catch{repairRequest=null;repairPanel=null;throw;}
@@ -482,6 +519,7 @@ internal sealed partial class BoilerStation : IDisposable
     internal void Tick(double nowMinutes)
     {
         if(disposed)return;
+        if(repairRequest!=null)OpeningRepairClick();
         if(repairRequest!=null && (repairPanel==null || repairPanel.m_ConfirmationRequests?.Contains(repairRequest)!=true)){
             repairRequest=null;repairPanel=null;
         }
@@ -636,10 +674,16 @@ internal sealed partial class BoilerStation : IDisposable
         if(active==this)active=null;
         if(fuelShelf!=null)UObject.Destroy(fuelShelf);
         if(stickAsset is {} stick && stick.IsValid())Addressables.Release(stick);
-        if(stove!=null)FireManager.m_WoodStoves?.Remove(stove);
-        if(holder!=null){holder.SetActive(false);UObject.Destroy(holder);}
+        RemoveStoveDonor();
         if(stoveAsset.IsValid())Addressables.Release(stoveAsset);
         if(waterAsset.IsValid())Addressables.Release(waterAsset);
+    }
+
+    void RemoveStoveDonor()
+    {
+        if(stove!=null)FireManager.m_WoodStoves?.Remove(stove);
+        if(holder!=null){holder.SetActive(false);UObject.Destroy(holder);}
+        stove=null;fire=null;holder=null;
     }
 
     // A nearly repaired machine must not display the next operating threshold early.

@@ -28,6 +28,9 @@ internal sealed class R4RigDriver
     }
     readonly AirshipRig rig;
     readonly Joint[] joints;
+    readonly Joint[] pointers;
+    readonly R4Presentation instrumentDisplay=new("仪表指针与液柱");
+    bool repaintInstruments;
     readonly NMatrix[] reference;
     readonly NMatrix[] inverseReference;
     readonly Dictionary<string,string> hits = new(StringComparer.Ordinal);
@@ -57,6 +60,7 @@ internal sealed class R4RigDriver
         reference=(NMatrix[])rig.WorldMatrices.Clone();
         inverseReference=new NMatrix[reference.Length];
         var driven=new List<Joint>();
+        var instruments=new List<Joint>();
         for(int i=0;i<reference.Length;i++){
             var n=rig.Nodes[i];
             if(!NMatrix.Invert(reference[i],out inverseReference[i]))
@@ -69,10 +73,14 @@ internal sealed class R4RigDriver
                 horizonIndex=i;
                 continue;
             }
-            driven.Add(new Joint{Index=i,Parent=n.Parent,Target=t,Rest=new NVec(def.Pivot[0],def.Pivot[1],def.Pivot[2]),
+            // The dial spindles have no interaction or collision. Keep every other
+            // mechanical channel, especially external actuators, in the physical rig.
+            var group=n.Id.EndsWith("指针轴",StringComparison.Ordinal) || n.Id=="R4_姿态表转向游针" ? instruments : driven;
+            group.Add(new Joint{Index=i,Parent=n.Parent,Target=t,Rest=new NVec(def.Pivot[0],def.Pivot[1],def.Pivot[2]),
                                 ParentRest=new NVec(parent.x,parent.y,parent.z),Scale=def.RigScale,LastPosition=t.localPosition});
         }
         joints=driven.ToArray();
+        pointers=instruments.ToArray();
         // The rotating globe is projected into a shallow dial. A single rigid
         // rotation cannot represent rotation inside its nonuniform parent.
         var ball=transforms[R4RigSpace.ProjectedHorizon];
@@ -158,22 +166,34 @@ internal sealed class R4RigDriver
             if(!columns.TryGetValue(mesh.MorphInput,out var list))columns.Add(mesh.MorphInput,list=new());
             list.Add(skin);
         }
-        if(lampDefinitions.TryGetValue(mesh.Node,out var l) && mesh.Material==l.Material)
-            lamps.Add(new R4LampDisplay(renderer,l.Input,warningFinishes));
+        if(lampDefinitions.TryGetValue(mesh.Node,out var l) && mesh.Material==l.Material){
+            if(values.ContainsKey(l.Input))lamps.Add(new R4LampDisplay(renderer,l.Input,warningFinishes));
+            else MelonLoader.MelonLogger.Warning($"Airship warning lens has no input: {l.Input}");
+        }
     }
     internal bool Update()
     {
         float now=Time.time;
         foreach(var lamp in lamps)lamp.Update(values[lamp.Input],now);
-        if(changed.Count==0) return false;
+        if(changed.Count==0){
+            if(repaintInstruments && instrumentDisplay.Ready)UpdateInstruments();
+            return false;
+        }
         bool external=changed.Contains("thrust.tilt") || changed.Contains("boarding.ladder")
                    || changed.Contains("tail.rudder") || changed.Contains("tail.elevator");
         rig.Evaluate();
-        if(changed.Contains("pitch")){
-            var angle=R4RigSpace.ProjectedAngle(rig.LocalMatrices[horizonIndex]);
-            horizon.localRotation=new Quaternion(angle.X,angle.Y,angle.Z,angle.W);
-        }
-        foreach(var j in joints){
+        foreach(var joint in joints)PoseJoint(joint);
+        foreach(var key in changed)
+            if(auxiliary.TryGetValue(key,out var group))PoseAuxiliary(group,values[key]);
+        if(changed.Contains("tail.rudder") || changed.Contains("tail.elevator"))
+            R4Tail.Apply(nodes,values["tail.rudder"],values["tail.elevator"]);
+        if(instrumentDisplay.Ready)UpdateInstruments();
+        changed.Clear();
+        return external;
+    }
+
+    void PoseJoint(Joint j)
+    {
             int i=j.Index,p=j.Parent;
             var (v,r)=R4RigSpace.World(rig.WorldMatrices[i],reference[i],inverseReference[i],j.Rest,j.Scale);
             if(p>=0){
@@ -190,9 +210,18 @@ internal sealed class R4RigDriver
                Math.Abs(rotation.z-j.LastRotation.z)+Math.Abs(rotation.w-j.LastRotation.w)>1e-6f){
                 j.Target.localRotation=rotation;j.LastRotation=rotation;
             }
-        }
-        foreach(var key in changed){
-            if(columns.TryGetValue(key,out var liquids)){
+    }
+
+    void UpdateInstruments()
+    {
+        try{
+            if(repaintInstruments || changed.Contains("pitch")){
+                var angle=R4RigSpace.ProjectedAngle(rig.LocalMatrices[horizonIndex]);
+                horizon.localRotation=new Quaternion(angle.X,angle.Y,angle.Z,angle.W);
+            }
+            foreach(var pointer in pointers)PoseJoint(pointer);
+            foreach(var (key,liquids) in columns){
+                if(!repaintInstruments && !changed.Contains(key))continue;
                 var spec=rig.Inputs[key];
                 float weight=100*Mathf.Clamp01((float)((values[key]-spec.Min)/(spec.Max-spec.Min)));
                 foreach(var mesh in liquids){
@@ -204,12 +233,8 @@ internal sealed class R4RigDriver
                     mesh.SetBlendShapeWeight(0,weight);
                 }
             }
-            if(auxiliary.TryGetValue(key,out var group))PoseAuxiliary(group,values[key]);
-        }
-        if(changed.Contains("tail.rudder") || changed.Contains("tail.elevator"))
-            R4Tail.Apply(nodes,values["tail.rudder"],values["tail.elevator"]);
-        changed.Clear();
-        return external;
+            repaintInstruments=false;
+        }catch(Exception error){repaintInstruments=true;instrumentDisplay.Failed(error);}
     }
     internal void PoseLadder(float value)=>PoseAuxiliary(auxiliary["boarding.ladder"],value);
     static void PoseAuxiliary(List<Auxiliary> group,float value)

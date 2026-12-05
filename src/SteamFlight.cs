@@ -20,6 +20,9 @@ public sealed partial class Mod
     static float bedroomPosition,bathroomPosition,ladderPosition,fireboxPosition,fillPosition;
     static readonly R4Altimeter altimeter=new();
     static readonly R4GaugeReadings gauges=new();
+    static readonly R4Presentation gaugeDisplay=new("飞行仪表"),fixtureDisplay=new("舱内灯具和温度计"),
+        buttonDisplay=new("驾驶台按钮"),chartDisplay=new("航图"),fogDisplay=new("舱内雾"),
+        soundInputs=new("声音环境取样");
     static float actualVertical,actualAirspeed,actualTurn,groundHeight;
     static float heatAtLastTick,burnMinutesAtLastTick,nextHeightSample;
     static double lastHours;
@@ -33,7 +36,7 @@ public sealed partial class Mod
     static float NosePitch(Quaternion rotation)=>Mathf.Asin(Mathf.Clamp((rotation*Vector3.forward).y,-1,1))*Mathf.Rad2Deg;
     static double WorldHours()=>GameManager.GetTimeOfDayComponent()?.GetHoursPlayedNotPaused()??0;
     static bool HardPause()=>GameManager.m_IsPaused||Time.timeScale<=0||!InputManager.GetApplicationHasFocus()||uConsole.m_On||modMenuOpen?.GetValue(null) is true;
-    static bool FlightRunning()=>signalDescent==null && !awaitingLatePlacement && !HardPause() && pilotMap?.IsEnabled()!=true && (!InterfaceManager.IsOverlayActiveImmediate() || boiler?.Busy==true);
+    static bool FlightRunning()=>signalDescent==null && !awaitingLatePlacement && !HardPause() && !PilotMapOpen() && (!InterfaceManager.IsOverlayActiveImmediate() || boiler?.Busy==true);
     static void StartSystems(SavedShip saved)
     {
         plant=saved.Plant??new SteamPlant();
@@ -56,9 +59,9 @@ public sealed partial class Mod
         BuildLandingProbes();
         ResetInstruments();
         R4CabinShape.Prepare(ship.Data);
-        cabinFog=new R4CabinFog(ship.Root.transform,ship.Data);
+        try{cabinFog=new R4CabinFog(ship.Root.transform,ship.Data);}catch(Exception error){fogDisplay.Failed(error);}
         cabinEnvironment=new R4CabinEnvironment(ship.Root.transform,plant);
-        cabinSnow=new R4CabinSnow(ship.Root.transform);
+        try{cabinSnow=new R4CabinSnow(ship.Root.transform);}catch(Exception error){snowDisplay.Failed(error);}
         tailWind=ship.TailWind;
         audio=ship.Sound;
         boiler=new BoilerStation(ship.Root.transform,new Vector3(0,.58f,13.10f),plant,Grounded,audio.Pour);
@@ -92,8 +95,10 @@ public sealed partial class Mod
         ResetFlightImpact();
         cockpit.Release();
         cabinEnvironment?.Dispose();cabinEnvironment=null;
-        cabinSnow?.Dispose();cabinSnow=null;
-        cabinFog?.Dispose();cabinFog=null;
+        try{cabinSnow?.Dispose();}catch(Exception error){snowDisplay.Failed(error);}
+        cabinSnow=null;
+        try{cabinFog?.Dispose();}catch(Exception error){fogDisplay.Failed(error);}
+        cabinFog=null;
         tailWind=null;
         boiler?.Dispose();boiler=null;
         audio=null;
@@ -177,15 +182,18 @@ public sealed partial class Mod
     static void TickSystems()
     {
         if(boiler==null||ship==null)return;
-        var ear=controls.Seated?(controls.ThirdPerson?null:seatCamera):fps?.GetCameraComponent();
-        bool roomClosed=false;
-        if(ear!=null){
-            var p=ship.Root.transform.InverseTransformPoint(ear.transform.position);
-            roomClosed=R4MachineMix.RoomDoorAt(p.x,p.z,ship.Furnished) switch {
-                "bedroom.door"=>bedroomPosition<=.001f, "bathroom.door"=>bathroomPosition<=.001f, _=>false
-            };
-        }
-        cabinEnvironment?.Update(capsule,climbing==Ladder.Outside,ship.DoorOpenFraction>0,ear,roomClosed);
+        cabinEnvironment?.Update(capsule,climbing==Ladder.Outside);
+        if(cabinEnvironment!=null && soundInputs.Ready)try{
+            var ear=controls.Seated?(controls.ThirdPerson?null:seatCamera):fps?.GetCameraComponent();
+            bool roomClosed=false;
+            if(ear!=null){
+                var p=ship.Root.transform.InverseTransformPoint(ear.transform.position);
+                roomClosed=R4MachineMix.RoomDoorAt(p.x,p.z,ship.Furnished) switch {
+                    "bedroom.door"=>bedroomPosition<=.001f, "bathroom.door"=>bathroomPosition<=.001f, _=>false
+                };
+            }
+            cabinEnvironment.UpdateOcclusion(ship.DoorOpenFraction>0,ear,roomClosed);
+        }catch(Exception error){soundInputs.Failed(error);cabinEnvironment.LeaveOcclusion();}
         double now=WorldHours(),minutes=Math.Max(0,(now-lastHours)*60);
         R4CabinEnvironment.SampleOutside(plant);
         boiler.Tick(now*60d);
@@ -196,13 +204,13 @@ public sealed partial class Mod
         plant.Advance(0,dt,burning,fireHeat,cockpit.YokeHeld);
         if(dt>0)ship.AnimateDoor(dt);
         ApplyRig(dt);
-        if(audio is {Active:true}){
+        if(audio is {Active:true} && soundInputs.Ready)try{
             bool suspendSound=!InputManager.GetApplicationHasFocus()||uConsole.m_On||modMenuOpen?.GetValue(null) is true;
             audio.Tick(plant,controls.Seated&&controls.ThirdPerson,
                 suspendSound || (!boiler.Busy && (GameManager.m_IsPaused || Time.timeScale<=0 || InterfaceManager.IsOverlayActiveImmediate())),
                 burning,fireHeat,minutes,actualAirspeed/3.6f);
             audio.SetHorn(cockpit.HoldingHorn);
-        }
+        }catch(Exception error){soundInputs.Failed(error);audio.SetPaused(true);}
     }
     // Advance only thermal time here. A save can arrive after a control change
     // but before the next frame, or while the native fire is still loading.
@@ -224,10 +232,13 @@ public sealed partial class Mod
     {
         var asset=ship!;
         float displaySeconds=dt>0 ? Time.deltaTime : 0;
-        float thermometer=gauges.Read("cabin_temperature",plant.CabinTemperature??float.NaN,displaySeconds);
-        asset.Fixtures.Update(cockpitLight,hallLight,bedroomLight,bathroomLight,corridorLight,searchlights,thermometer,CollisionLampLevel);
-        asset.Fixtures.MoveButtons(cockpit.HoldingHorn,searchlights,Time.unscaledDeltaTime);
-        asset.Navigation.Tick(controls.Seated);
+        if(fixtureDisplay.Ready)try{
+            float thermometer=gauges.Read("cabin_temperature",plant.CabinTemperature??float.NaN,displaySeconds);
+            asset.Fixtures.Update(cockpitLight,hallLight,bedroomLight,bathroomLight,corridorLight,searchlights,thermometer,CollisionLampLevel);
+        }catch(Exception error){fixtureDisplay.Failed(error);}
+        if(buttonDisplay.Ready)try{asset.Fixtures.MoveButtons(cockpit.HoldingHorn,searchlights,Time.unscaledDeltaTime);}
+        catch(Exception error){buttonDisplay.Failed(error);}
+        if(chartDisplay.Ready)try{asset.Navigation.Tick(controls.Seated);}catch(Exception error){chartDisplay.Failed(error);}
         foreach(var key in deviceAxes)asset.SetRig(key,gauges.Read(key,plant.Read(key),displaySeconds));
         if(dt>0 && (bedroomPosition!=(bedroomOpen?1:0) || bathroomPosition!=(bathroomOpen?1:0))){
             var body=RoomDoorBody();
@@ -240,6 +251,12 @@ public sealed partial class Mod
         asset.SetRig("boiler.firebox",fireboxPosition);asset.SetRig("boiler.fill_lid",fillPosition);
         asset.SetRig("bedroom.door",bedroomPosition);asset.SetRig("bathroom.door",bathroomPosition);
         asset.SetRig("boarding.ladder",ladderPosition);asset.SetRig("seat.slide",plant.SeatOffset/.8f);
+        if(gaugeDisplay.Ready)try{UpdateFlightGauges(asset,dt,displaySeconds);}
+        catch(Exception error){gaugeDisplay.Failed(error);}
+        asset.UpdateRig();
+    }
+    static void UpdateFlightGauges(AirshipAsset asset,float dt,float displaySeconds)
+    {
         var t=asset.Root.transform;
         if(dt>0)asset.SetRig("altitude",altimeter.Advance(MeasureClearance(asset),Time.deltaTime));
         asset.SetRig("heading",gauges.Read("heading",Mathf.Repeat(t.eulerAngles.y,360),displaySeconds));
@@ -247,14 +264,14 @@ public sealed partial class Mod
         asset.SetRig("vertical_speed",gauges.Read("vertical_speed",actualVertical,displaySeconds));
         asset.SetRig("pitch",gauges.Read("pitch",NosePitch(t.rotation),displaySeconds));
         asset.SetRig("turn_rate",gauges.Read("turn_rate",actualTurn,displaySeconds));
-        asset.UpdateRig();
     }
     static void ResetInstruments()
     {
         gauges.Reset();
         nextHeightSample=0;
         var asset=ship!;
-        asset.SetRig("altitude",altimeter.Reset(MeasureClearance(asset)));
+        try{asset.SetRig("altitude",altimeter.Reset(MeasureClearance(asset)));}
+        catch(Exception error){gaugeDisplay.Failed(error);}
     }
     static float MeasureClearance(AirshipAsset asset)
     {

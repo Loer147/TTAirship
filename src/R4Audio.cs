@@ -185,6 +185,7 @@ internal sealed partial class R4Audio : IDisposable
     {
         var clip=AudioClip.Create("TTAirship."+key,samples.Length/channels,channels,rate,false);
         clips.Add(key,clip);
+        clip.hideFlags|=HideFlags.DontUnloadUnusedAsset;
         if(!clip.SetData((Il2CppStructArray<float>)samples,0)) throw new InvalidDataException("Failed to load "+key);
         return clip;
     }

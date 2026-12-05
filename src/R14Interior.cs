@@ -53,6 +53,8 @@ internal static class R14Interior
     static readonly Dictionary<string,Material> finishes=new();
     static readonly Dictionary<string,Texture2D> textures=new();
     internal static Item Get(int id)=>Art.Value.Items[id-1];
+    internal static bool HasLayout(int id)=>id>0 && id<=Art.Value.Items.Length &&
+        Get(id) is {Position.Length:3} item && item.Id==id;
     internal static int[] NewShipItems(int starterTools)
     {
         return Art.Value.Items.Where(item=>item.Source switch {

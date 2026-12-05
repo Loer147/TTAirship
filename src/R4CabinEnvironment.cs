@@ -34,7 +34,7 @@ internal sealed partial class R4CabinEnvironment : IDisposable
         space.m_ValidSafehouse = true;
     }
 
-    internal void Update(CharacterController? capsule, bool outsideLadder, bool doorOpen, Camera? ear,bool roomClosed=false)
+    internal void Update(CharacterController? capsule, bool outsideLadder)
     {
         UpdateRoom(capsule,outsideLadder);
         UpdateHeating();
@@ -50,14 +50,19 @@ internal sealed partial class R4CabinEnvironment : IDisposable
                 wind.UpdateWindChill();
             }
         }
+    }
+    internal void UpdateOcclusion(bool doorOpen,Camera? ear,bool roomClosed)
+    {
         bool closedEar=registeredPlayer!=null && (!doorOpen || roomClosed) && ear!=null &&
             R4CabinShape.Contains(shipRoot.InverseTransformPoint(ear.transform.position));
         var mixer=closedEar?GameAudioManager.Instance:null;
         var level=roomClosed && !doorOpen?AudioOcclusionLevel.HeavyOcclusion:AudioOcclusionLevel.MediumOcclusion;
         if(occludedMixer!=null && OwnedCount(occludedMixer)<=0)occludedMixer=null;
         if(occludedMixer!=null && (occludedMixer!=mixer || ownedLevel!=level ||
-            ownedLevel==AudioOcclusionLevel.MediumOcclusion && occludedMixer.m_InsideHeavyOcclusionTriggerCount>0))
-            ReleaseOcclusion();
+            ownedLevel==AudioOcclusionLevel.MediumOcclusion && occludedMixer.m_InsideHeavyOcclusionTriggerCount>0)){
+            LeaveOcclusion();
+            if(occludedMixer!=null)return;
+        }
         if(mixer==null || level==AudioOcclusionLevel.MediumOcclusion && mixer.m_InsideHeavyOcclusionTriggerCount>0)return;
         if(occludedMixer==null){
             mixer.EnterOcclusionTrigger(level);
@@ -103,21 +108,29 @@ internal sealed partial class R4CabinEnvironment : IDisposable
     void ReleaseOcclusion()
     {
         if (occludedMixer != null && OwnedCount(occludedMixer)>0){
-            occludedMixer.ExitOcclusionTrigger(ownedLevel);
-            occludedMixer.UpdateAudioOcclusion();
-            if(occludedMixer.m_InsideHeavyOcclusionTriggerCount>0 && occludedMixer.m_CurrentAudioOcclusionLevel!=AudioOcclusionLevel.HeavyOcclusion)
-                occludedMixer.SetHeavyOcclusion();
-            else if(occludedMixer.m_InsideHeavyOcclusionTriggerCount==0 && occludedMixer.m_CurrentAudioOcclusionLevel==AudioOcclusionLevel.HeavyOcclusion){
-                if(occludedMixer.m_InsideMediumOcclusionTriggerCount>0)occludedMixer.SetMediumOcclusion();
-                else if(occludedMixer.m_InsideMildOcclusionTriggerCount>0)occludedMixer.SetMildOcclusion();
+            var mixer=occludedMixer;
+            mixer.ExitOcclusionTrigger(ownedLevel);
+            occludedMixer=null;
+            mixer.UpdateAudioOcclusion();
+            if(mixer.m_InsideHeavyOcclusionTriggerCount>0 && mixer.m_CurrentAudioOcclusionLevel!=AudioOcclusionLevel.HeavyOcclusion)
+                mixer.SetHeavyOcclusion();
+            else if(mixer.m_InsideHeavyOcclusionTriggerCount==0 && mixer.m_CurrentAudioOcclusionLevel==AudioOcclusionLevel.HeavyOcclusion){
+                if(mixer.m_InsideMediumOcclusionTriggerCount>0)mixer.SetMediumOcclusion();
+                else if(mixer.m_InsideMildOcclusionTriggerCount>0)mixer.SetMildOcclusion();
             }
         }
         occludedMixer = null;
     }
 
-    internal void Leave()
+    readonly R4Presentation occlusionRelease=new("舱内声音恢复");
+    internal void LeaveOcclusion(bool finalAttempt=false)
     {
-        ReleaseOcclusion();
+        if(occludedMixer is null || !finalAttempt && !occlusionRelease.Ready)return;
+        try{ReleaseOcclusion();}catch(Exception error){occlusionRelease.Failed(error);}
+    }
+    internal void Leave(bool finalAttempt=false)
+    {
+        LeaveOcclusion(finalAttempt);
         if (registeredPlayer != null && space != null){
             LeaveCargoCustomization();
             registeredPlayer.ExitIndoorSpaceTrigger(space);
@@ -128,7 +141,7 @@ internal sealed partial class R4CabinEnvironment : IDisposable
 
     public void Dispose()
     {
-        Leave();
+        Leave(finalAttempt:true);
         ReleaseHeating();
         if (space != null)
             UnityEngine.Object.Destroy(space.gameObject);

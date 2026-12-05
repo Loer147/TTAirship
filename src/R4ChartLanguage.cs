@@ -6,6 +6,7 @@ namespace TTAirship;
 internal sealed partial class R4Navigation
 {
     bool chartEnglish=AirshipOptions.English;
+    bool chartLanguagePending;
     readonly Dictionary<string,Texture2D> cockpitLettering=new();
     readonly GameObject[] filterTargets=new GameObject[2];
     StringTable? extraPlaces;
@@ -43,7 +44,8 @@ internal sealed partial class R4Navigation
 
     internal void RefreshLanguage()
     {
-        if(chartEnglish==AirshipOptions.English)return;
+        if(!chartLanguagePending && chartEnglish==AirshipOptions.English)return;
+        chartLanguagePending=true;
         chartEnglish=AirshipOptions.English;
         foreach(var (key,texture) in cockpitLettering)charts.Value.Paint(texture,PageInLanguage(key),false);
         filterTargets[0].SetActive(!chartEnglish);filterTargets[1].SetActive(chartEnglish);
@@ -55,16 +57,12 @@ internal sealed partial class R4Navigation
                 if(!p.Personal)raw[i]=p with { Label=DisplayName(p.Loc,null,p.Layer) };
             }
         }
-        var previous=selectedPoint;
-        ClearSelection();
         markersDirty=true;nextSnapshot=0;
-        if(selectedChart==null)return;
-        RefreshMarkers(InterfaceManager.GetPanel<Panel_Map>());
-        if(previous==null)return;
-        selectedPoint=points.Find(p=>p.Loc==previous.Loc && p.Sprite==previous.Sprite &&
-            p.X==previous.X && p.Y==previous.Y && p.Personal==previous.Personal &&
-            (!p.Personal || p.Label==previous.Label));
-        selectionFontVersion=-1;
-        RefreshSelection(true);
+        if(selectedChart!=null){
+            selectionFontVersion=-1;
+            RefreshMarkers(InterfaceManager.GetPanel<Panel_Map>());
+            RefreshSelection(true);
+        }
+        chartLanguagePending=false;
     }
 }

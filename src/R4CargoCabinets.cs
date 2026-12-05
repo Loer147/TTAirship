@@ -10,7 +10,20 @@ namespace TTAirship;
 
 internal sealed partial class R4CargoPayload
 {
-    sealed record WaitingDecoration(PackedDecoration Row,GameObject? Original);
+    internal sealed class CatalogBusy : IOException {internal CatalogBusy(string message):base(message){}}
+    internal sealed class CatalogConflict : IOException {internal CatalogConflict(string message):base(message){}}
+    internal sealed class RetryBudget
+    {
+        int failures;
+        internal bool Paused=>failures>=3;
+        internal void Failed(Exception ex){
+            if(ex is CatalogConflict)failures=3;
+            else if(ex is not CatalogBusy)failures++;
+        }
+    }
+    sealed record WaitingDecoration(PackedDecoration Row,GameObject? Original){
+        internal readonly RetryBudget Retry=new();
+    }
     sealed record WaitingBin(Container Owner,List<WaitingDecoration> Rows);
     static readonly Dictionary<int,WaitingBin> waitingBins=new();
     static Dictionary<string,List<string>>? cabinetPrefabs;
@@ -78,13 +91,14 @@ internal sealed partial class R4CargoPayload
         var bin=waiting.Owner;
         for(int i=0;i<waiting.Rows.Count;){
             var entry=waiting.Rows[i];
+            if(entry.Retry.Paused){i++;continue;}
             try{
                 // The player may have moved a native copy out of this cabinet while
                 // it was waiting. Once taken, the old cabinet no longer owns it.
                 if(entry.Original is null || StillIn(bin,entry.Original))
                     RestoreMember(bin,entry,waiting.Rows);
                 waiting.Rows.RemoveAt(i);
-            }catch(Exception ex){i++;Mod.ReportCargoProblem(entry.Row.Key,ex);}
+            }catch(Exception ex){entry.Retry.Failed(ex);i++;Mod.ReportCargoProblem(entry.Row.Key,ex);}
         }
         if(waiting.Rows.Count==0)waitingBins.Remove(bin.GetInstanceID());
     }
@@ -194,8 +208,14 @@ internal sealed partial class R4CargoPayload
 
     static void UnpackMissing(PackedDecoration missing,List<WaitingDecoration> waiting)
     {
-        // Removing an unavailable cabinet shell must leave its saved contents
-        // in the enclosing drawer. Prepare the full transfer before committing.
+        var contents=ContentsOfMissing(missing);
+        waiting.AddRange(contents.Select(row=>new WaitingDecoration(row,null)));
+        MelonLogger.Msg($"已从柜内清理缺少游戏资源的摆设 {missing.Key.Name}，保留 {contents.Count} 条内含物资记录。");
+    }
+
+    static List<PackedDecoration> ContentsOfMissing(PackedDecoration missing)
+    {
+        // Prepare the whole transfer before replacing its owner.
         var contents=new List<PackedDecoration>();
         foreach(var part in missing.Item.Parts){
             if(part.Attached!=null)contents.Add(part.Attached);
@@ -218,7 +238,6 @@ internal sealed partial class R4CargoPayload
             if(data.m_GearToInstantiateSerialized!=null)foreach(string spawn in data.m_GearToInstantiateSerialized)
                 contents.Add(new(){Key=new(){Kind="container-spawn",Name=spawn,Id=Guid.NewGuid().ToString("D")}});
         }
-        waiting.AddRange(contents.Select(row=>new WaitingDecoration(row,null)));
-        MelonLogger.Msg($"已从柜内清理缺少游戏资源的摆设 {missing.Key.Name}，保留 {contents.Count} 条内含物资记录。");
+        return contents;
     }
 }

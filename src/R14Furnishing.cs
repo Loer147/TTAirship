@@ -163,7 +163,8 @@ internal static partial class R14Furnishing
         if(prefabs.TryGetValue(guid,out var asset) && asset!=null)return asset;
         var reference=new AssetReference(guid);
         var op=reference.LoadAssetAsync<GameObject>();
-        return prefabs[guid]=op.WaitForCompletion()??throw new InvalidDataException("Missing game prefab "+guid);
+        try{return prefabs[guid]=op.WaitForCompletion()??throw new InvalidDataException("Missing game prefab "+guid);}
+        catch{reference.ReleaseAsset();throw;}
     }
     internal static void PrepareCabin(AirshipAsset hull,SavedShip? saved)
     {
@@ -171,11 +172,12 @@ internal static partial class R14Furnishing
         var parent=hull.Root.transform;
         var initial=saved==null?R14Interior.NewShipItems(AirshipOptions.StarterTools()):saved.InteriorPending??Array.Empty<int>();
         foreach(int id in initial){
+            if(!R14Interior.HasLayout(id))continue;
             var item=R14Interior.Get(id);
             Prepare(id,"",V(item.Position),Quaternion.Euler(0,item.Yaw,0));
         }
         if(saved?.Cargo is {} cargo)foreach(var row in cargo){
-            if(row?.Valid!=true || row.Key.InteriorId<=0 || row.Payload==null || row.PreferNative || string.IsNullOrEmpty(row.Key.Id))continue;
+            if(row?.Valid!=true || !R14Interior.HasLayout(row.Key.InteriorId) || row.Payload==null || row.PreferNative || string.IsNullOrEmpty(row.Key.Id))continue;
             var q=row.Rotation;
             Prepare(row.Key.InteriorId,row.Key.Id,V(row.Position),new Quaternion(q[0],q[1],q[2],q[3]));
         }
@@ -184,7 +186,11 @@ internal static partial class R14Furnishing
             try{
                 var go=Build(id,parent.TransformPoint(local),parent.rotation*rotation,instance.Length==0,parent);
                 hull.PreparedFurniture.Add((id,instance),go);
-            }catch(Exception ex){MelonLoader.MelonLogger.Warning($"飞艇内装 {id} 将在启用时重试：{ex.Message}");}
+            }catch(Exception ex){
+                // Preloading the same standby hull may be requested repeatedly. Deployment still tries a fresh build.
+                hull.PreparedFurniture[(id,instance)]=null;
+                MelonLoader.MelonLogger.Warning($"飞艇内装 {id} 将在启用时重试：{ex.Message}");
+            }
         }
     }
     static void SetupDecoration(GameObject go,R14Interior.Item item)=>SetupDecoration(go,
@@ -406,52 +412,77 @@ public sealed partial class Mod
         return false;
     }
 
-    static readonly List<int> pendingInterior=new();
-    static readonly HashSet<int> reportedInterior=new();
-    static float interiorRetry;
+    const int MaxInteriorAttempts=3;
+    static readonly Queue<(int Id,int Attempts,float ReadyAt)> pendingInterior=new();
+    static readonly List<int> deferredInterior=new();
     static void StartInterior(IEnumerable<int> ids)
     {
-        pendingInterior.Clear();
-        pendingInterior.AddRange(ids.Distinct().OrderBy(id=>R14Interior.Get(id).Position[1]));
-        reportedInterior.Clear();interiorRetry=0;
+        pendingInterior.Clear();deferredInterior.Clear();
+        foreach(int id in ids.Distinct().Where(Valid).OrderBy(id=>R14Interior.Get(id).Position[1]))
+            pendingInterior.Enqueue((id,0,0));
+        static bool Valid(int id){
+            if(R14Interior.HasLayout(id))return true;
+            MelonLoader.MelonLogger.Warning($"跳过没有布局定义的初始内装 {id}。");
+            return false;
+        }
     }
-    static int[]? InteriorPending()=>pendingInterior.Count==0?null:pendingInterior.ToArray();
+    static int[]? InteriorPending()=>pendingInterior.Count==0 && deferredInterior.Count==0?null:
+        pendingInterior.Select(row=>row.Id).Concat(deferredInterior).ToArray();
     static void FitPendingInterior(bool wholeCabin=false)
     {
-        if(ship?.Furnished!=true || pendingInterior.Count==0 || Time.unscaledTime<interiorRetry)return;
+        if(ship?.Furnished!=true || !pendingInterior.TryPeek(out var next) || next.ReadyAt>Time.unscaledTime)return;
         var vessel=ship;
         var hull=vessel.Root.transform;
+        // An already saved instance owns its inventory, even if an older save also lists its factory slot as pending.
+        var restoredSlots=wholeCabin && missingCargo.Count>0
+            ?missingCargo.Where(p=>p.OriginalMount).Select(p=>p.Key.InteriorId).ToHashSet():null;
         int count=wholeCabin?pendingInterior.Count:Math.Min(6,pendingInterior.Count);
-        var mountedBatch=wholeCabin?new List<DeckItem>(count):null;
+        var mountedBatch=new List<DeckItem>(count);
         double deadline=Time.realtimeSinceStartupAsDouble+.002;
-        for(int n=0;n<count;n++){
-            int id=pendingInterior[0];var item=R14Interior.Get(id);
+        for(int n=0;n<count && pendingInterior.Peek().ReadyAt<=Time.unscaledTime;n++){
+            var (id,attempts,_)=pendingInterior.Peek();
+            if(restoredSlots?.Contains(id)==true){pendingInterior.Dequeue();continue;}
+            var item=R14Interior.Get(id);
             GameObject? go=null;
+            DeckItem? mounted=null;
             try{
                 go=R14Furnishing.Create(id,hull.TransformPoint(V(item.Position)),hull.rotation*Quaternion.Euler(0,item.Yaw,0),true,TakePreparedFurniture(id,""));
                 if(!R4CargoIdentity.TryDescribe(go,true,out var key))throw new InvalidDataException("不能登记艇载身份");
                 key.InteriorId=id;key.BakedPath=key.AssetScene=key.BakedRegion=null;
                 var pose=CargoPose(go,key);pose.OriginalMount=true;
-                var mounted=AttachCargo(go,pose);
-                if(mountedBatch!=null)mountedBatch.Add(mounted);
-                else{Physics.SyncTransforms();MountSupport(mounted);}
-                pendingInterior.RemoveAt(0);
+                mounted=AttachCargo(go,pose);
             }catch(Exception ex){
-                if(go!=null){deckItems.Remove(go.GetInstanceID());go.SetActive(false);UObject.Destroy(go);}
-                pendingInterior.RemoveAt(0);pendingInterior.Add(id);
-                if(reportedInterior.Add(id))MelonLoader.MelonLogger.Warning($"R14 初始内装 {id} {item.Name}: {ex.GetBaseException()}");
+                if(go!=null && deckItems.TryGetValue(go.GetInstanceID(),out mounted)){
+                    MelonLoader.MelonLogger.Warning($"保留已登记的初始内装 {id}：{ex.GetBaseException()}");
+                }else{
+                    if(go!=null){
+                        try{go.SetActive(false);}catch(Exception cleanup){MelonLoader.MelonLogger.Warning(cleanup.Message);}
+                        try{UObject.Destroy(go);}catch(Exception cleanup){
+                            // Don't create another copy while the original may still exist in this scene.
+                            attempts=MaxInteriorAttempts-1;MelonLoader.MelonLogger.Warning(cleanup.Message);
+                        }
+                    }
+                    if(++attempts<MaxInteriorAttempts)pendingInterior.Enqueue((id,attempts,Time.unscaledTime+5));
+                    else deferredInterior.Add(id);
+                    if(attempts==1 || attempts==MaxInteriorAttempts)
+                        MelonLoader.MelonLogger.Warning($"初始内装 {id} {item.Name} {(attempts==MaxInteriorAttempts?"留待下次加载":"稍后重试")}：{ex.GetBaseException()}");
+                }
             }
+            pendingInterior.Dequeue();
+            if(mounted!=null){mounted.Surface=vessel.HullSupport;mountedBatch.Add(mounted);}
             if(!wholeCabin && Time.realtimeSinceStartupAsDouble>=deadline)break;
         }
-        if(mountedBatch is {Count:>0}){
-            Physics.SyncTransforms();
-            foreach(var mounted in mountedBatch)MountSupport(mounted);
-        }
-        if(pendingInterior.Count==0)MelonLoader.MelonLogger.Msg("R14 initial furnishings installed.");
-        else if(pendingInterior.All(reportedInterior.Contains))interiorRetry=Time.unscaledTime+5;
-        void MountSupport(DeckItem mounted){
-            var contact=SupportedCargo(mounted.Root,true);
-            if(contact is {Aboard:true})AssignSupport(mounted,contact.Value);else mounted.Surface=vessel.HullSupport;
+        if(pendingInterior.Count==0 && deferredInterior.Count==0)MelonLoader.MelonLogger.Msg("R14 initial furnishings installed.");
+        if(mountedBatch.Count==0)return;
+        try{Physics.SyncTransforms();}
+        catch(Exception ex){MelonLoader.MelonLogger.Warning($"初始内装沿用船体支撑：{ex.GetBaseException()}");return;}
+        foreach(var mounted in mountedBatch){
+            try{
+                if(SupportedCargo(mounted.Root,true) is {Aboard:true} contact)AssignSupport(mounted,contact);
+            }catch(Exception ex){
+                AssignSupport(mounted,new(vessel.HullSupport,null,true,0));
+                MelonLoader.MelonLogger.Warning($"内装 {mounted.Pose.Key.InteriorId} 沿用船体支撑：{ex.GetBaseException()}");
+            }
         }
     }
 }

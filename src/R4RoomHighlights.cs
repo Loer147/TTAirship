@@ -24,7 +24,7 @@ internal sealed class R4RoomHighlights : IDisposable
     readonly Mesh? screenTriangle;
     Camera? world;
     CommandBuffer? gather,hullLighting,present;
-    bool collecting;
+    bool hullAttached,maskAttached;
     RenderTexture? coverage,mask,scratch,sceneCopy;
     int preparedFrame=-1;
     bool reportedDisplay;
@@ -196,8 +196,9 @@ internal sealed class R4RoomHighlights : IDisposable
                 MeasureGlow(mask!);
             }
             preparedFrame=Time.frameCount;
-            collecting=true;
+            hullAttached=true;
             world!.AddCommandBuffer(CameraEvent.BeforeForwardAlpha,hullLighting!);
+            maskAttached=true;
             world.AddCommandBuffer(ReadDepth,gather!);
             if(recordedPower==power && pose.Equals(matrix))return true;
             matrix=pose; recordedPower=power;
@@ -251,16 +252,23 @@ internal sealed class R4RoomHighlights : IDisposable
                 MelonLogger.Msg($"R4 夜窗已在调色后合成，裁切前 {scene.width}×{scene.height}，{scene.graphicsFormat}。");
             }
         }catch(Exception ex){Disable(ex);}
-        finally{RenderTexture.active=previous;GL.sRGBWrite=previousWrite;}
+        finally{
+            try{RenderTexture.active=previous;}
+            finally{GL.sRGBWrite=previousWrite;}
+        }
     }
 
     void StopCollecting()
     {
-        if(!collecting)return;
-        collecting=false;
-        if(world==null)return;
-        if(hullLighting!=null)world.RemoveCommandBuffer(CameraEvent.BeforeForwardAlpha,hullLighting);
-        if(gather!=null)world.RemoveCommandBuffer(ReadDepth,gather);
+        if(!hullAttached && !maskAttached)return;
+        try{
+            if(hullAttached && world!=null && hullLighting!=null)
+                world.RemoveCommandBuffer(CameraEvent.BeforeForwardAlpha,hullLighting);
+            hullAttached=false;
+        }finally{
+            if(maskAttached && world!=null && gather!=null)world.RemoveCommandBuffer(ReadDepth,gather);
+            maskAttached=false;
+        }
     }
 
     void Disable(Exception ex)
@@ -336,5 +344,5 @@ internal sealed class R4RoomHighlights : IDisposable
         world=null;recordedPower=-1;
     }
 
-    public void Dispose(){ground?.Dispose();Detach();}
+    public void Dispose(){try{ground?.Dispose();}finally{Detach();}}
 }

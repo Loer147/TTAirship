@@ -34,17 +34,30 @@ internal sealed class R4TailWind : IDisposable
             MelonLoader.MelonLogger.Warning("找不到可用的尾翼风迹透明材质。");
             return;
         }
-        frames = MistFrames();
-        for(int i=0;i<fins.Length;i++)
+        try{
+            frames=new Texture2D[FrameCount];
+            FillMistFrames(frames);
+            for(int i=0;i<fins.Length;i++)BuildWing(ship,shader,particle,i);
+        }catch{Dispose();throw;}
+        if(wings.Count!=fins.Length)MelonLoader.MelonLogger.Warning($"飞艇尾翼风迹仅找到 {wings.Count}/{fins.Length} 个释放点。");
+    }
+
+    void BuildWing(AirshipAsset ship,Shader shader,bool particle,int i)
+    {
+        var fin=fins[i];
+        var mesh=ship.Data.Meshes.FirstOrDefault(m=>m.Node==fin.Node);
+        if(mesh==null || !ship.TryNode(fin.Node,out var node))return;
+        var offset=Tip(mesh.Vertices,fin.Out);
+        int firstFrame=i*17;
+        var material=new Material(shader);
+        GameObject? trace=null;
+        try
         {
-            var fin=fins[i];
-            var mesh = ship.Data.Meshes.FirstOrDefault(m => m.Node == fin.Node);
-            if (mesh == null || !ship.TryNode(fin.Node, out var node)) continue;
-            var offset = Tip(mesh.Vertices, fin.Out);
-            int firstFrame=i*17;
-            var material = new Material(shader) { name=fin.Node+" vapour", mainTexture=frames[firstFrame] };
+            material.name=fin.Node+" vapour";
+            material.mainTexture=frames[firstFrame];
             if (particle) material.SetColor("_TintColor", new Color(.5f,.5f,.5f,.5f));
-            var trace = new GameObject(fin.Node + " wake") { layer = ship.Root.layer };
+            trace = new GameObject(fin.Node + " wake");
+            trace.layer=ship.Root.layer;
             trace.transform.SetParent(root, false);
             var line = trace.AddComponent(Il2CppType.Of<LineRenderer>()).Cast<LineRenderer>();
             line.enabled = false;
@@ -57,8 +70,11 @@ internal sealed class R4TailWind : IDisposable
             line.shadowCastingMode = ShadowCastingMode.Off;
             line.receiveShadows = false;
             wings.Add(new Wing(node, offset, root.InverseTransformPoint(node.TransformPoint(offset)), line, material,firstFrame));
+        }catch{
+            if(trace!=null)Object.Destroy(trace);
+            Object.Destroy(material);
+            throw;
         }
-        if(wings.Count!=fins.Length)MelonLoader.MelonLogger.Warning($"飞艇尾翼风迹仅找到 {wings.Count}/{fins.Length} 个释放点。");
     }
 
     // The highest span samples come from the rounded outer edge on both faces.
@@ -76,7 +92,7 @@ internal sealed class R4TailWind : IDisposable
 
     // Small, separate curling patches leave open air between them. The soft colour
     // changes from patch to patch, so that neither edge becomes a dark outline.
-    static Texture2D[] MistFrames()
+    static void FillMistFrames(Texture2D[] textures)
     {
         const int fieldWidth=192,width=128,height=48;
         var field=new Color32[fieldWidth*height];
@@ -110,7 +126,6 @@ internal sealed class R4TailWind : IDisposable
             field[y*fieldWidth+x]=new Color32((byte)(112+118*tint),(byte)(133+103*tint),
                 (byte)(146+94*tint),(byte)MathF.Round(255*alpha));
         }
-        var textures=new Texture2D[FrameCount];
         var pixels=new Color32[width*height];
         for(int f=0;f<FrameCount;f++)
         {
@@ -123,13 +138,14 @@ internal sealed class R4TailWind : IDisposable
                 sample.a=(byte)(sample.a*Math.Min(1f,x*.13f));
                 pixels[y*width+x]=sample;
             }
-            var texture=new Texture2D(width,height,TextureFormat.RGBA32,false)
-                {name="R4 wisps "+f,wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Bilinear};
+            var texture=textures[f]=new Texture2D(width,height,TextureFormat.RGBA32,false);
+            texture.name="R4 wisps "+f;
+            texture.hideFlags=HideFlags.DontUnloadUnusedAsset;
+            texture.wrapMode=TextureWrapMode.Clamp;
+            texture.filterMode=FilterMode.Bilinear;
             texture.SetPixels32(pixels);
             texture.Apply(false,true);
-            textures[f]=texture;
         }
-        return textures;
     }
 
     internal static float Daylight(float hour,float dawnStart,float dawnEnd,float duskStart,float duskEnd)

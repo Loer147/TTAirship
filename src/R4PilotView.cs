@@ -13,6 +13,8 @@ public sealed partial class Mod
     static QualityLevelSettings? qualitySource,flightQuality;
     static Camera? mutedWeaponCamera;
     static int originalWeaponMask;
+    static readonly R4Presentation flightRender=new("驾驶画面"),qualityDisplay=new("舱内抗锯齿"),
+        windowRender=new("夜窗绘制"),weaponRestore=new("手持物镜头恢复");
 
     static bool PilotHasView()=>boiler?.Busy!=true && !Paused() &&
         GameManager.GetPlayerManagerComponent()?.GetControlMode()==PlayerControlMode.Locked;
@@ -31,8 +33,9 @@ public sealed partial class Mod
     {
         __state=new FlightRenderState{Optics=new PilotRenderState{PreviousDeck=renderingDeckView}};
         renderingDeckView=false;
-        if(!LiveHull() || !aboard)return;
+        if(!flightRender.Ready){RestoreWeaponMask();return;}
         try {
+            if(!LiveHull() || !aboard)return;
             if(__instance!=GameManager.GetCameraGlobalRT())return;
             var mode=GameManager.GetPlayerManagerComponent()?.GetControlMode();
             bool playerView=!faulted && __instance.m_OverrideCamera==null && boiler?.Busy!=true && !Paused() &&
@@ -61,18 +64,28 @@ public sealed partial class Mod
             var weapon=__instance.m_WeaponCamera;
             if(weapon!=mutedWeaponCamera)RestoreWeaponMask();
             if(weapon!=null && mutedWeaponCamera==null){
-                mutedWeaponCamera=weapon;
                 originalWeaponMask=weapon.cullingMask;
+                mutedWeaponCamera=weapon;
                 weapon.cullingMask=0;
             }
-        }catch(Exception ex){RestoreWeaponMask();RestoreDeckAntialiasing();Fail(ex);}
+        }catch(Exception error){
+            flightRender.Failed(error);
+            EndFlightRender(__state);
+            __state=new FlightRenderState{Optics=new PilotRenderState{PreviousDeck=__state.Optics.PreviousDeck}};
+            RestoreWeaponMask();RestoreDeckAntialiasing();
+        }
     }
 
     // 2.60 reads quality once inside OnPreCull (0xE5992C), then writes AA
     // and computes projection jitter. Changing the layer before this is lost.
     static void QualityForFlightRender(ref QualityLevelSettings __result)
     {
-        if(!renderingDeckView)return;
+        if(!renderingDeckView || !qualityDisplay.Ready)return;
+        try{ApplyFlightQuality(ref __result);}
+        catch(Exception error){qualityDisplay.Failed(error);RestoreDeckAntialiasing();}
+    }
+    static void ApplyFlightQuality(ref QualityLevelSettings __result)
+    {
         if(__result==null || __result.m_AntiAliasingQuality!=QualityAntiAliasing.TAA)return;
         if(qualitySource==null || qualitySource.Pointer!=__result.Pointer){
             flightQuality=__result.MemberwiseClone().Cast<QualityLevelSettings>();
@@ -88,11 +101,10 @@ public sealed partial class Mod
 
     static void EndFlightRender(FlightRenderState __state)
     {
-        try{__state.Chart.Restore();__state.Impact.Restore();}
-        finally{
-            try{__state.Optics.Restore();}
-            finally{renderingDeckView=__state.Optics.PreviousDeck;}
-        }
+        try{__state.Chart.Restore();}catch(Exception error){flightRender.Failed(error);}
+        try{__state.Impact.Restore();}catch(Exception error){flightRender.Failed(error);}
+        try{__state.Optics.Restore();}catch(Exception error){flightRender.Failed(error);}
+        finally{renderingDeckView=__state.Optics.PreviousDeck;}
     }
 
     struct PilotRenderState
@@ -138,15 +150,17 @@ public sealed partial class Mod
         out R4CabinFixtures? __state)
     {
         __state=null;
-        if(!LiveHull())return;
-        if((controls.Seated || chartFocused) && mutedWeaponCamera!=null && __instance.m_WeaponCamera==mutedWeaponCamera)
-            renderWeaponCamera=false;
-        if(__0==null || __instance!=GameManager.GetCameraGlobalRT())return;
-        var fixtures=ship!.Fixtures;
-        var world=__instance.m_WorldCamera;
-        if(world==null)return;
-        fixtures.DrawWindowGround(world,ship);
-        if(!chartFocused && fixtures.DrawWindowGlow(__instance,__0))__state=fixtures;
+        try{
+            if(!LiveHull())return;
+            if((controls.Seated || chartFocused) && mutedWeaponCamera!=null && __instance.m_WeaponCamera==mutedWeaponCamera)
+                renderWeaponCamera=false;
+            if(!windowRender.Ready || __0==null || __instance!=GameManager.GetCameraGlobalRT())return;
+            var fixtures=ship!.Fixtures;
+            var world=__instance.m_WorldCamera;
+            if(world==null)return;
+            fixtures.DrawWindowGround(world,ship);
+            if(!chartFocused && fixtures.DrawWindowGlow(__instance,__0))__state=fixtures;
+        }catch(Exception error){windowRender.Failed(error);ship?.Fixtures.ReleaseWindowGlow();}
     }
 
     // TLD 2.60 renders the world and the image-effects camera to the same target
@@ -155,20 +169,25 @@ public sealed partial class Mod
     {
         // The world camera must lose its temporary window passes even when TLD
         // or another render hook aborts this view before there is a finished image.
-        __state?.FinishWindowGlow(__instance,__exception==null?__0:null);
+        if(__state==null)return;
+        try{__state.FinishWindowGlow(__instance,__exception==null?__0:null);}
+        catch(Exception error){windowRender.Failed(error);__state.ReleaseWindowGlow();}
     }
 
     static void RestoreWeaponMask()
     {
-        if(mutedWeaponCamera!=null && mutedWeaponCamera.cullingMask==0)
-            mutedWeaponCamera.cullingMask=originalWeaponMask;
-        mutedWeaponCamera=null;
+        try{
+            if(mutedWeaponCamera!=null && mutedWeaponCamera.cullingMask==0)
+                mutedWeaponCamera.cullingMask=originalWeaponMask;
+            mutedWeaponCamera=null;
+        }catch(Exception error){weaponRestore.Failed(error);}
     }
 
     static void RestoreDeckAntialiasing()
     {
-        if(deckPost!=null && qualitySource!=null)deckPost.temporalAntialiasing?.ResetHistory();
-        renderingDeckView=false;qualitySource=null;flightQuality=null;deckPost=null;
+        try{if(deckPost!=null && qualitySource!=null)deckPost.temporalAntialiasing?.ResetHistory();}
+        catch(Exception error){qualityDisplay.Failed(error);}
+        finally{renderingDeckView=false;qualitySource=null;flightQuality=null;deckPost=null;}
     }
 }
 

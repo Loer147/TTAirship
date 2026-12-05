@@ -19,6 +19,8 @@ public sealed partial class Mod
     static string standbySlot="";
     static int signalStartFrame;
     static float signalElapsed,nextSignalIssue;
+    const int MaxSignalIssueFailures=4;
+    static int signalIssueFailures;
 
     void InstallSignalFlare()
     {
@@ -31,6 +33,10 @@ public sealed partial class Mod
         Patch(typeof(ItemDescriptionPage),nameof(ItemDescriptionPage.UpdateDecorationItemDescription),nameof(ForgetSignalDescription),null);
         Patch(typeof(Utils),nameof(Utils.GetInventoryIconTextureFromPrefabName),nameof(SignalIconPrefabName),null);
         Patch(typeof(Panel_ActionsRadial),nameof(Panel_ActionsRadial.GetGearItemsForRadial),nameof(IncludeSignalInLightWheel),null);
+        var wakeGift=new HarmonyMethod(typeof(Mod),nameof(InventoryOpenedForSignal));
+        foreach(var method in AccessTools.GetDeclaredMethods(typeof(Panel_Inventory))
+            .Where(m=>m.Name==nameof(Panel_Inventory.Enable) && m.GetParameters().FirstOrDefault()?.ParameterType==typeof(bool)))
+            HarmonyInstance.Patch(method,postfix:wakeGift);
         // The first-person path schedules animation callbacks. Its effects and completion
         // can run in different frames from the original interaction.
         Patch(typeof(FlareItem),nameof(FlareItem.IgniteDelayed),nameof(BeforeSignalIgnite),null);
@@ -50,7 +56,7 @@ public sealed partial class Mod
         var inventory=GameManager.GetInventoryComponent();
         if(inventory?.m_Items==null)return;
         foreach(var row in inventory.m_Items){
-            if(!SignalFlare.IsSignal(row.m_GearItem))continue;
+            if(row==null || !SignalFlare.IsSignal(row.m_GearItem))continue;
             var order=SignalFlare.LightWheelOrder(__0.ToArray(),__instance.m_MaximumRadialOnScreenLimit,row.m_GearItemName);
             if(order!=null)__0=new Il2CppStringArray(order);
             break;
@@ -149,19 +155,20 @@ public sealed partial class Mod
     }
     static void IssueSignal()
     {
-        if(!voyage.NeedsSignal || Time.unscaledTime<nextSignalIssue)return;
-        var inventory=GameManager.GetInventoryComponent();
-        if(inventory?.m_Items==null || !inventory.m_StartHasBeenCalled || GameManager.GetPlayerManagerComponent().PlayerIsDead())return;
+        if(!voyage.NeedsSignal || signalIssueFailures>=MaxSignalIssueFailures || Time.unscaledTime<nextSignalIssue)return;
         nextSignalIssue=Time.unscaledTime+3;
+        Inventory? inventory=null;
         GearItem? gear=null;
         try{
-            R14Catalog.RegisterSignal();
+            inventory=GameManager.GetInventoryComponent();
+            if(inventory?.m_Items==null || !inventory.m_StartHasBeenCalled || GameManager.GetPlayerManagerComponent().PlayerIsDead())return;
             foreach(var row in inventory.m_Items){
-                var saved=row.m_GearItem;
+                var saved=row?.m_GearItem;
                 if(!SignalFlare.IsSignal(saved))continue;
                 voyage.SignalIssued=true;
                 return;
             }
+            R14Catalog.RegisterSignal();
             gear=GearItem.InstantiateGearItem(new AssetReference(SignalFlare.Address));
             if(!SignalFlare.IsSignal(gear))throw new InvalidDataException("无法实例化专用信号棒。");
             gear!.name=SignalFlare.Name;
@@ -171,10 +178,26 @@ public sealed partial class Mod
             voyage.SignalIssued=gear.m_InPlayerInventory;
             if(!voyage.SignalIssued)throw new IOException("背包尚未接受飞艇信号棒。");
         }catch(Exception ex){
-            if(gear!=null && gear.m_InPlayerInventory)voyage.SignalIssued=true;
-            else if(gear!=null)GearManager.DestroyGearObject(gear);
-            MelonLogger.Warning($"飞艇信号棒稍后重新发放：{ex.Message}");
+            if(gear!=null){
+                try{
+                    if(gear.m_InPlayerInventory){voyage.SignalIssued=true;return;}
+                    // AddGear callbacks can fail after insertion but before setting the gear flag.
+                    if(inventory?.m_Items!=null)
+                        foreach(var row in inventory.m_Items)
+                            if(row?.m_GearItem==gear){voyage.SignalIssued=true;return;}
+                    GearManager.DestroyGearObject(gear);
+                }catch(Exception cleanup){MelonLogger.Warning($"清理未交付的飞艇信号棒失败：{cleanup.Message}");}
+            }
+            signalIssueFailures++;
+            if(signalIssueFailures==1)MelonLogger.Warning($"飞艇信号棒稍后重新发放：{ex.Message}");
+            if(signalIssueFailures>=MaxSignalIssueFailures)
+                MelonLogger.Warning($"已暂停发放飞艇信号棒，重新打开背包或进入地区时再试：{ex.Message}");
+            else nextSignalIssue=Time.unscaledTime+3*signalIssueFailures;
         }
+    }
+    static void InventoryOpenedForSignal(bool __0)
+    {
+        if(__0 && signalIssueFailures>=MaxSignalIssueFailures){signalIssueFailures=0;nextSignalIssue=0;}
     }
 
     static bool BeforeSignalIgnite(FlareItem __instance)
@@ -199,9 +222,9 @@ public sealed partial class Mod
             var state=previous!=null?Snapshot():voyage.Vessel??new SavedShip{Model="R4-steam",Plant=new(),InteriorVersion=14,
                 InteriorPending=R14Interior.NewShipItems(AirshipOptions.StarterTools())};
             if(previous!=null && !ReadyToTravelWithCargo(state,out var waiting)){Notice(waiting);return false;}
-            if(previous==null && voyage.Vessel!=null && state.Cargo.Any(p=>p.Payload==null || p.PreferNative)){
-                Notice(string.Format(L10n.Pick("旧艇货物尚待恢复，请先回到{0}。信号棒已保留。",
-                    "Return to {0} first to restore the airship's cargo. You still have your flare."), RegionName(voyage.Region)));return false;
+            if(previous==null && string.IsNullOrEmpty(voyage.Region) && state.Cargo.Any(NeedsNativeRegion)){
+                Notice(L10n.Pick("旧货单缺少原地区，无法安全召回。信号棒已保留。",
+                    "The original region for this cargo is unknown. You still have your flare."));return false;
             }
             var hull=previous??StandbyHull(voyageSlot,state.InteriorVersion==14);
             ship=hull;
@@ -255,8 +278,12 @@ public sealed partial class Mod
         heldSignal=null;
         var hand=GameManager.GetPlayerManagerComponent()?.m_ItemInHands;
         lastSignalHand=hand?.m_FlareItem==plan.Flare?hand:null;
-        UseStandbyHull(plan.Hull);
         var state=plan.Initialize?plan.State:Snapshot();
+        if(plan.Initialize)PreserveRemoteCargo(state,voyage.Region);
+        else if(!CommitCargoForTravel(state,out var why)){
+            SignalFlare.MakeFresh(plan.Flare);lastSignalHand=null;Notice(why);return;
+        }
+        UseStandbyHull(plan.Hull);
         state.Position=A(plan.Landing);state.Yaw=plan.Facing.eulerAngles.y;state.Pitch=0;
         state.Aboard=state.ResumeBlockedSeat=false;state.ClimbedLadder=null;state.LadderPosition=0;
         state.Plant??=new();
@@ -279,7 +306,8 @@ public sealed partial class Mod
         ship.Sound.SignalWind(0,0,start:true);
         CarryDeckItems();Physics.SyncTransforms();
         signalStartFrame=Time.frameCount;
-        Notice(L10n.Pick("信号已点燃，飞艇正在降落。","Signal flare lit. Your airship is descending."));
+        CompleteCargoHandoff();
+        Notice(L10n.Pick("信号已点燃，飞艇正在降落。","Signal flare lit. Your airship is descending.")+ConsumeCargoDepartureNote());
     }
 
     static bool TickSignal()
@@ -330,6 +358,6 @@ public sealed partial class Mod
     }
     static void ResetSignalScene()
     {
-        ClearPendingSignal();heldSignal=null;lastSignalHand=null;signalDescent=null;nextSignalIssue=0;
+        ClearPendingSignal();heldSignal=null;lastSignalHand=null;signalDescent=null;nextSignalIssue=0;signalIssueFailures=0;
     }
 }

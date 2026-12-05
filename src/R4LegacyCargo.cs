@@ -38,7 +38,7 @@ internal sealed class R4LegacyCargo
         if(!SaveGameSlots.HasFilenameInSlot(slot,name))name=region;
         if(SaveGameSlots.HasFilenameInSlot(slot,name)){
             if(!SaveGameSlots.TryLoadDataFromSlot<SceneSaveGameFormat>(slot,name,out var data) || data==null)
-                throw new IOException("正在等待原版地区存档。");
+                throw new R4CargoPayload.CatalogBusy("正在等待原版地区存档。");
             sceneData=data;
         }
         containers=string.IsNullOrEmpty(sceneData?.m_ContainerManagerSerialized)?Array.Empty<ContainerSaveData>():
@@ -66,6 +66,21 @@ internal sealed class R4LegacyCargo
         if(PdidTable.GetGameObject(key.Id)!=null || R4CargoIdentity.RegisteredFurniture(key.Id)!=null)return true;
         var spawned=CustomSpawnedItemManager.s_Items;
         if(spawned!=null)foreach(var item in spawned)if(item!=null && item.Guid==key.Id)return true;
+        return false;
+    }
+
+    internal bool HasNativeRecordAt(R4CargoPose pose)
+    {
+        var key=pose.Key;
+        if(string.IsNullOrEmpty(key.Id) || StoredInContainer(key.Id))return false;
+        var expected=V(pose.LastWorld);
+        bool Here(Vector3 point)=>(point-expected).sqrMagnitude<=.35f*.35f;
+        if(key.Kind=="gear" && gear.TryGetValue(key.Id,out var body))
+            return Here(Utils.DeserializeObject<GearItemSaveDataProxy>(body).m_Position);
+        if(key.Kind=="decoration-box" && boxes.TryGetValue(key.Id,out var box))return Here(box.m_Position);
+        if(key.Kind=="placeable" && sceneData?.m_PlacementListSerialized is {} places)
+            foreach(var item in places)if(item.m_Guid==key.Id)
+                return item.m_State==PlacementState.Active && item.m_Serialized!=null && Here(item.m_Serialized.m_Position);
         return false;
     }
 
@@ -255,7 +270,7 @@ internal sealed class R4LegacyCargo
     internal static string? FindPrefab(R4CargoKey key,string? savedAddress,ref Dictionary<string,List<string>>? prefabKeys,
         Func<GameObject,bool>? compatible=null,string? nativeAddress=null)
     {
-        if(OptionalContentManager.Instance?.IsReadyToBeUsed!=true)throw new IOException("游戏物品目录尚未就绪。");
+        if(OptionalContentManager.Instance?.IsReadyToBeUsed!=true)throw new R4CargoPayload.CatalogBusy("游戏物品目录尚未就绪。");
         bool unresolved=false;
         bool Matches(string address){
             var handle=Addressables.LoadAssetAsync<GameObject>(address);
@@ -284,11 +299,11 @@ internal sealed class R4LegacyCargo
             foreach(string address in keys){
                 if(!Matches(address))continue;
                 if(compatible==null)return address;
-                if(match!=null && match!=address)throw new IOException("同名家具存在多个相符原型，保留原记录。");
+                if(match!=null && match!=address)throw new R4CargoPayload.CatalogConflict("同名家具存在多个相符原型，保留原记录。");
                 match=address;
             }
         }
-        if(match==null && unresolved)throw new IOException("能找到同名家具，但当前版本的组件不匹配，保留原记录。");
+        if(match==null && unresolved)throw new R4CargoPayload.CatalogConflict("能找到同名家具，但当前版本的组件不匹配，保留原记录。");
         return match;
     }
 

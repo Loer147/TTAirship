@@ -10,8 +10,9 @@ internal sealed partial class AirshipAsset
 {
     internal void RefreshPhysicalLabels()
     {
-        materials.Labels.SetEnglish(AirshipOptions.English);
-        RefreshRoomPlaques(AirshipOptions.English);
+        bool english=AirshipOptions.English;
+        try{materials.Labels.SetEnglish(english);}
+        finally{RefreshRoomPlaques(english);}
     }
 }
 
@@ -23,7 +24,7 @@ internal sealed class R4PhysicalLabels
     readonly Action<UObject> own;
     readonly List<(Material Material, Texture2D Chinese, string Key)> bindings = new();
     readonly Dictionary<string,Texture2D> english = new(StringComparer.Ordinal);
-    bool useEnglish;
+    bool? useEnglish;
 
     internal R4PhysicalLabels(Action<UObject> own)
     {
@@ -50,13 +51,14 @@ internal sealed class R4PhysicalLabels
     internal void Bind(string key,Material material,Texture2D chinese)
     {
         if(!prints.Value.ContainsKey(key))return;
+        chinese.hideFlags|=HideFlags.DontUnloadUnusedAsset;
         bindings.Add((material,chinese,key));
-        if(useEnglish)material.mainTexture=English(key,chinese);
+        if(useEnglish==true)material.mainTexture=English(key,chinese);
     }
 
     Texture2D English(string key,Texture2D original)
     {
-        if(english.TryGetValue(key,out var existing))return existing;
+        if(english.TryGetValue(key,out var existing) && existing!=null)return existing;
         var ink=prints.Value[key];
         using var source=new MemoryStream(ink.Gzip,false);
         using var unzip=new GZipStream(source,CompressionMode.Decompress);
@@ -64,18 +66,24 @@ internal sealed class R4PhysicalLabels
         var raw=reader.ReadBytes(ink.Bytes);
         if(raw.Length!=ink.Bytes || original.width!=ink.Width || original.height!=ink.Height)
             throw new InvalidDataException("Mismatched English print: "+key);
-        var sheet=new Texture2D(ink.Width,ink.Height,TextureFormat.DXT1,true,false){
-            name=key+" (English)",filterMode=original.filterMode,wrapMode=original.wrapMode,anisoLevel=original.anisoLevel};
-        own(sheet);
-        sheet.LoadRawTextureData(new Il2CppStructArray<byte>(raw));
-        sheet.Apply(false,true);
-        english.Add(key,sheet);
+        var sheet=new Texture2D(ink.Width,ink.Height,TextureFormat.DXT1,true,false);
+        try{
+            sheet.name=key+" (English)";sheet.hideFlags=HideFlags.DontUnloadUnusedAsset;
+            sheet.filterMode=original.filterMode;sheet.wrapMode=original.wrapMode;sheet.anisoLevel=original.anisoLevel;
+            sheet.LoadRawTextureData(new Il2CppStructArray<byte>(raw));
+            sheet.Apply(false,true);
+            own(sheet);
+        }catch{UObject.Destroy(sheet);throw;}
+        english[key]=sheet;
         return sheet;
     }
 
     internal void SetEnglish(bool value)
     {
         if(useEnglish==value)return;
+        // A material setter can fail after earlier labels already switched.
+        // Either language must repaint every binding on the next attempt.
+        useEnglish=null;
         foreach(var item in bindings)
             item.Material.mainTexture=value?English(item.Key,item.Chinese):item.Chinese;
         useEnglish=value;

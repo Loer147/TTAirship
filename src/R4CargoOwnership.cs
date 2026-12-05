@@ -19,6 +19,13 @@ public sealed partial class Mod
     static Dictionary<string,List<R4CargoKey>> retiredCargo=new(StringComparer.Ordinal);
     static readonly Dictionary<string,R4CargoKey> authoredKeys=new(StringComparer.Ordinal);
     static readonly HashSet<string> cargoProblems=new(StringComparer.Ordinal);
+    static readonly Dictionary<string,string> heldCargoNotes=new(StringComparer.Ordinal);
+    sealed class CargoHandoff
+    {
+        internal readonly List<DeckItem> Released=new();
+        internal readonly List<R4CargoPose> Deferred=new();
+    }
+    static CargoHandoff? cargoHandoff;
     static readonly Dictionary<int,GameObject> hiddenCargo=new();
     static readonly Dictionary<string,GameObject> localShoreDecorations=new(StringComparer.Ordinal);
     static Dictionary<string,R4CargoPayload> savedCargoMask=new(StringComparer.Ordinal);
@@ -38,6 +45,7 @@ public sealed partial class Mod
     }
     static void RestoreCargoLedger(Dictionary<string,List<R4CargoKey>>? saved)
     {
+        heldCargoNotes.Clear();cargoHandoff=null;
         retiredCargo=saved??new(StringComparer.Ordinal);
         authoredKeys.Clear();
         foreach(var items in retiredCargo.Values)
@@ -155,16 +163,89 @@ public sealed partial class Mod
             MelonLogger.Warning($"飞艇货物 {key.Name}（{key.Id}）暂未完成收存或恢复：{ex.Message}");
     }
     static bool ReadyToTravelWithCargo(SavedShip snapshot,out string why)
+        =>ReadyToTravelWithCargo(snapshot,out why,out _);
+    static bool ReadyToTravelWithCargo(SavedShip snapshot,out string why,out bool waitForChange)
+        =>CheckCargoForTravel(snapshot,false,out why,out waitForChange);
+    static bool CommitCargoForTravel(SavedShip snapshot,out string why)
     {
-        why="";
+        try{return CheckCargoForTravel(snapshot,true,out why,out _);}
+        catch(Exception ex){
+            CancelCargoHandoff();
+            why=L10n.Pick("艇上物资交接中断，请重新驶入出口。","Cargo transfer was interrupted. Approach the exit again.")+" "+ex.Message;
+            return false;
+        }
+    }
+    static bool CheckCargoForTravel(SavedShip snapshot,bool commit,out string why,out bool waitForChange)
+    {
+        why="";waitForChange=true;
         if(pendingPlacement!=null || settlingCargo.Values.Any(i=>NearCargoDeck(i.Root)) ||
            looseProps.Values.Any(i=>NearCargoDeck(i.Root)) || deckItems.Values.Any(i=>i.Held) || optionalCargo.Count!=0){
             why=L10n.Pick("正在等艇上物品摆放完成。","Waiting for items aboard the airship to finish being placed.");return false;
         }
-        if(deckItems.Values.Any(i=>!i.CurrentPayload) || snapshot.Cargo.Any(row=>row.Payload==null || row.PreferNative)){
-            why=L10n.Pick("正在恢复或保存艇上物资。","Airship cargo is being restored or saved.");return false;
+        var failed=deckItems.Values.Where(i=>!i.CurrentPayload).ToArray();
+        var keepInScene=new List<DeckItem>();
+        foreach(var item in failed){
+            if(item.Root!=null && ship?.Root!=null && !item.Root.transform.IsChildOf(ship.Root.transform) &&
+               !DeckOwns(item.Root.transform.parent) && R4CargoPayload.NativeCanKeep(item.Root,item.Pose.Key)){
+                keepInScene.Add(item);continue;
+            }
+            waitForChange=false;
+            why=string.Format(L10n.Pick("无法完整装载「{0}」。请将它放入背包或卸到地面，再重新驶入出口。",
+                "Cannot pack {0} safely. Put it in your inventory or offload it on shore, then approach the exit again."),item.Pose.Key.Name);
+            return false;
+        }
+        var pending=snapshot.Cargo.Where(p=>p.NativeRegion==null && (p.Payload==null || p.PreferNative) &&
+            !keepInScene.Any(item=>ReferenceEquals(item.Pose,p))).ToArray();
+        if(pending.Length>0 && Time.unscaledTime<deckScanUntil){
+            why=L10n.Pick("正在恢复艇上旧物资。","Waiting for the original cargo to load.");return false;
+        }
+        // Complete all decisions before releasing anything. Another item can still veto departure.
+        if(!commit)return true;
+        cargoHandoff??=new();
+        foreach(var item in keepInScene){
+            int id=item.Root.GetInstanceID();
+            cargoHandoff.Released.Add(item);
+            ReleaseCargoClaim(item.Pose.Key,item.Root);item.Release();deckItems.Remove(id);changedSupports.Add(id);
+            RememberHeldCargo(item.Pose.Key,scene);
+        }
+        if(keepInScene.Count!=0)snapshot.Cargo=snapshot.Cargo.Where(row=>!keepInScene.Any(i=>ReferenceEquals(i.Pose,row))).ToArray();
+        foreach(var row in pending){
+            cargoHandoff.Deferred.Add(row);
+            row.NativeRegion=scene;deferredNativeCargo.Add(row);RememberHeldCargo(row.Key,scene);
         }
         return true;
+    }
+    static void CompleteCargoHandoff()=>cargoHandoff=null;
+    static void CancelCargoHandoff()
+    {
+        var transfer=cargoHandoff;
+        cargoHandoff=null;heldCargoNotes.Clear();
+        if(transfer==null)return;
+        foreach(var row in transfer.Deferred){row.NativeRegion=null;deferredNativeCargo.Remove(row);}
+        foreach(var item in transfer.Released){
+            if(ship?.Root==null || item.Root==null || CargoIsStored(item.Root) || CargoInPlayerUse(item.Root))continue;
+            int id=item.Root.GetInstanceID();
+            if(deckItems.TryGetValue(id,out var other) && !ReferenceEquals(item,other))continue;
+            deckItems[id]=item;
+            try{
+                RememberCargoClaim(item.Pose.Key);item.Freeze();PositionCargo(item);
+            }catch(Exception ex){ReportCargoProblem(item.Pose.Key,ex);}
+        }
+    }
+    static void RememberHeldCargo(R4CargoKey key,string origin)
+        =>heldCargoNotes[CargoToken(key)]=key.Name+" ("+RegionName(origin)+")";
+    static bool NeedsNativeRegion(R4CargoPose row)=>row.NativeRegion==null && (row.Payload==null || row.PreferNative);
+    static void PreserveRemoteCargo(SavedShip snapshot,string origin)
+    {
+        foreach(var row in snapshot.Cargo.Where(NeedsNativeRegion)){
+            row.NativeRegion=origin;RememberHeldCargo(row.Key,origin);
+        }
+    }
+    static string ConsumeCargoDepartureNote()
+    {
+        if(heldCargoNotes.Count==0)return "";
+        string names=string.Join(", ",heldCargoNotes.Values.Distinct());heldCargoNotes.Clear();
+        return string.Format(L10n.Pick(" 留在原地区等待领取或恢复的物资：{0}。"," Cargo left in its original region for collection or recovery: {0}."),names);
     }
     static IEnumerable<GameObject> AuthoredCargo(R4CargoKey key,bool includeDeck)
     {
@@ -212,7 +293,7 @@ public sealed partial class Mod
         if(cargoRegion!=GameManager.m_ActiveScene || Time.unscaledTime<nextRetiredCargoCheck ||
             !retiredCargo.TryGetValue(cargoRegion,out var list))return;
         nextRetiredCargoCheck=Time.unscaledTime+3;
-        var pending=new HashSet<string>(missingCargo.Select(p=>CargoToken(p.Key)));
+        var pending=new HashSet<string>(missingCargo.Where(p=>p.NativeRegion==null || p.NativeRegion==scene).Select(p=>CargoToken(p.Key)));
         foreach(var key in list.ToArray()){
             if(pending.Contains(CargoToken(key)))continue;
             RestoreShoreDecoration(key);

@@ -54,12 +54,14 @@ internal sealed class R4CabinFog : IDisposable
         points.Add(new Vector3(-4.413f, 2.291f, 15.037f));
         points.Add(new Vector3(-4.413f, 0, 15.037f));
         indices.AddRange(new[] { door, door + 1, door + 2, door, door + 2, door + 3 });
-        var mesh = new Mesh { name = "R4 cabin weather apertures" };
-        mesh.vertices = points.ToArray();
-        mesh.uv = new Vector2[points.Count];
-        mesh.triangles = indices.ToArray();
-        mesh.RecalculateBounds();
-        return mesh;
+        var mesh = new Mesh { name = "R4 cabin weather apertures",hideFlags=HideFlags.DontUnloadUnusedAsset };
+        try{
+            mesh.vertices = points.ToArray();
+            mesh.uv = new Vector2[points.Count];
+            mesh.triangles = indices.ToArray();
+            mesh.RecalculateBounds();
+            return mesh;
+        }catch{Object.Destroy(mesh);throw;}
     }
 
     internal static void Install(HarmonyLib.Harmony harmony)
@@ -132,13 +134,14 @@ internal sealed class R4CabinFog : IDisposable
     {
         __state = default;
         var cabin = current;
-        if (cabin == null || cabin.failed || cabin.root == null) return;
-        var rig = GameManager.GetCameraGlobalRT();
-        var cam = __0.camera;
-        if (cam == null || rig == null || rig.m_OverrideCamera != null || cam != rig.m_WorldCamera ||
-            cam.orthographic || !R4CabinShape.Contains(cabin.root.InverseTransformPoint(cam.transform.position))) return;
+        if (cabin == null || cabin.failed) return;
         try
         {
+            if(cabin.root==null)return;
+            var rig = GameManager.GetCameraGlobalRT();
+            var cam = __0.camera;
+            if (cam == null || rig == null || rig.m_OverrideCamera != null || cam != rig.m_WorldCamera ||
+                cam.orthographic || !R4CabinShape.Contains(cabin.root.InverseTransformPoint(cam.transform.position))) return;
             var sheet = __0.propertySheets.Get(__0.resources.shaders.deferredFog);
             if (sheet?.material == null) return;
             if (!cabin.Prepare(sheet.material, __0.width, __0.height)) return;
@@ -162,25 +165,30 @@ internal sealed class R4CabinFog : IDisposable
 
     static void AfterFog(DrawState __state)
     {
-        if (__state.Sheet != null && __state.Original != null)
-            __state.Sheet.material = __state.Original;
+        try{
+            if (__state.Sheet != null && __state.Original != null)
+                __state.Sheet.material = __state.Original;
+        }catch(Exception error){
+            if(current!=null)current.failed=true;
+            MelonLogger.Warning("恢复原版雾材质时发生错误。\n"+error);
+        }
     }
 
     bool Prepare(Material original, int width, int height)
     {
         if (width <= 0 || height <= 0 || depthShader == null) return false;
-        if (writeDistance == null) writeDistance = new Material(depthShader);
+        if (writeDistance == null) writeDistance = new Material(depthShader){hideFlags=HideFlags.DontUnloadUnusedAsset};
         if (cabinFog == null || cabinFog.shader != original.shader)
         {
             if (cabinFog != null) Object.Destroy(cabinFog);
-            cabinFog = new Material(original);
+            cabinFog = new Material(original){hideFlags=HideFlags.DontUnloadUnusedAsset};
         }
         if (distances == null || distances.width != width || distances.height != height)
         {
             ReleaseTarget();
             distances = new RenderTexture(width, height, 24, RenderTextureFormat.RFloat, RenderTextureReadWrite.Linear)
             {
-                name = "R4 outdoor fog depth", filterMode = FilterMode.Point,
+                name = "R4 outdoor fog depth", hideFlags=HideFlags.DontUnloadUnusedAsset,filterMode = FilterMode.Point,
                 wrapMode = TextureWrapMode.Clamp, useMipMap = false, autoGenerateMips = false
             };
             if (!distances.Create()) throw new InvalidOperationException("无法分配舱内雾深度");
