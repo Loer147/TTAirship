@@ -2,7 +2,7 @@
   <PropertyGroup>
     <TargetFramework>net6.0</TargetFramework><PlatformTarget>x64</PlatformTarget>
     <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
-    <Version>1.1.2</Version><AssemblyName>TTAirship</AssemblyName><Deterministic>true</Deterministic>
+    <Version>1.1.3</Version><AssemblyName>TTAirship</AssemblyName><Deterministic>true</Deterministic>
     <GameInterop>$(GameRoot)/MelonLoader/Il2CppAssemblies</GameInterop>
     <ModSettingsAssembly>$(GameRoot)/Mods/ModSettings.dll</ModSettingsAssembly>
   </PropertyGroup>

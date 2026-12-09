@@ -17,6 +17,8 @@ internal sealed partial class BoilerStation : IDisposable
     const string WaterKey="GEAR_WaterSupplyPotable";
     static string AddSnow=>L10n.Pick("加入融化的雪","Add meltwater");
     static string FillWithSnow=>L10n.Pick("取雪加满","Fill tank from snow");
+    static string PourCarried=>L10n.Pick("倒入随身水","Pour carried water");
+    static string PourAllCarried=>L10n.Pick("随身水全倒","Pour all carried");
     static string SnowProgress=>L10n.Pick("收集积雪并加入储水箱","Collecting snow for the water tank");
     const float SnowMinutesPerLitre=2;
     const float RelightTemperature=250f;
@@ -25,6 +27,7 @@ internal sealed partial class BoilerStation : IDisposable
     readonly SteamPlant plant;
     readonly Func<bool> grounded;
     readonly Action<bool> pouring;
+    readonly Action pourOnce;
     readonly AsyncOperationHandle<GameObject> stoveAsset;
     readonly AsyncOperationHandle<GameObject> waterAsset;
     GameObject? holder;
@@ -36,6 +39,7 @@ internal sealed partial class BoilerStation : IDisposable
     FireSaveDataProxy? dampedFire;
     float pendingHeat;
     enum MenuRequest { None, Fire, Snow }
+    enum PickerMode { None, Snow, CarriedWater }
     Panel_Confirmation? repairPanel;
     Panel_Confirmation.ConfirmationRequest? repairRequest;
     bool servicingBrakes;
@@ -44,6 +48,7 @@ internal sealed partial class BoilerStation : IDisposable
     int openingRepairFrame=-1;
     static BoilerStation? active;
     MenuRequest requestedMenu;
+    PickerMode pickerMode;
     int requestFrame;
     float requestTime;
     Vector3 requestLocation;
@@ -64,10 +69,10 @@ internal sealed partial class BoilerStation : IDisposable
     bool fireMenu;
     int fireMenuFrame;
 
-    internal BoilerStation(Transform parent,Vector3 localFirePosition,SteamPlant plant,Func<bool> grounded,Action<bool> pouring)
+    internal BoilerStation(Transform parent,Vector3 localFirePosition,SteamPlant plant,Func<bool> grounded,Action<bool> pouring,Action? pourOnce=null)
     {
         this.parent=parent;flamePosition=localFirePosition;this.plant=plant;
-        this.grounded=grounded;this.pouring=pouring;
+        this.grounded=grounded;this.pouring=pouring;this.pourOnce=pourOnce??(()=>{});
         stoveAsset=Addressables.LoadAssetAsync<GameObject>(StoveKey);
         waterAsset=Addressables.LoadAssetAsync<GameObject>(WaterKey);
         active=this;
@@ -142,7 +147,10 @@ internal sealed partial class BoilerStation : IDisposable
     {
         var legend=active?.picker?.m_ButtonLegendContainer;
         if(legend!=null && __instance.Pointer==legend.Pointer && priority is 1 or 2){
-            localizationKey=priority==1?AddSnow:FillWithSnow;localize=false;
+            localizationKey=active!.pickerMode==PickerMode.CarriedWater
+                ? (priority==1?PourCarried:PourAllCarried)
+                : (priority==1?AddSnow:FillWithSnow);
+            localize=false;
             return;
         }
         if(active?.repairRequest is not {} request || active.repairPanel is not {} panel ||
@@ -166,6 +174,9 @@ internal sealed partial class BoilerStation : IDisposable
         : fire!=null && fire.GetFireState()==FireState.FullBurn
         ? Math.Max(0,fire.GetRemainingLifeTimeSeconds())/60d : 0d);
     internal float RemainingBurnMinutes => plant.FireDamped || FuelBanked ? 0f : (float)(RawFuelMinutes/plant.DraftFuelMultiplier);
+    internal string HoverWater=>SnowGrounded()
+        ? L10n.Pick("锅炉水箱 · 收集积雪","Boiler supply tank · Collect snow")
+        : L10n.Pick("锅炉水箱 · 未落稳，倒入随身储水","Boiler supply tank · Not landed — pour carried water");
     internal string HoverFire
     {
         get {
@@ -265,7 +276,7 @@ internal sealed partial class BoilerStation : IDisposable
         if(player==null || (parent.InverseTransformPoint(player.position)-requestLocation).sqrMagnitude>2.25f ||
            Input.GetKeyDown(KeyCode.Escape)){requestedMenu=MenuRequest.None;return;}
         if(GameManager.m_IsPaused || !InputManager.GetApplicationHasFocus() || InterfaceManager.IsOverlayActiveImmediate())return;
-        if(requestedMenu==MenuRequest.Fire)OpenFire();else OpenSnow();
+        if(requestedMenu==MenuRequest.Fire)OpenFire();else OpenWater();
     }
 
     void OpenFire()
@@ -297,7 +308,7 @@ internal sealed partial class BoilerStation : IDisposable
         }
     }
 
-    void OpenSnow()
+    void OpenWater()
     {
         if(!waterAsset.IsDone)return;
         if(waterAsset.Status!=AsyncOperationStatus.Succeeded || waterAsset.Result==null) {
@@ -306,34 +317,212 @@ internal sealed partial class BoilerStation : IDisposable
         var panel=InterfaceManager.GetPanel<Panel_PickWater>();
         if(panel==null || panel.IsEnabled())return;
         requestedMenu=MenuRequest.None;
-        if(!SnowGrounded(true)){Notice(L10n.Pick("飞艇落稳后才能取雪。","Land the airship before collecting snow."));return;}
         float room=Mathf.Max(0,SteamPlant.TankCapacity-plant.TankLitres);
-        // GenericTransfer asks for a quantity and calls us; native inventory and
-        // WaterSource methods are never involved. The prefab supplies its icon.
-        var supply=waterAsset.Result.GetComponent<WaterSupply>();
-        if(supply==null){Notice(L10n.Pick("原版水资源不可用。","The game's water supply is unavailable."));return;}
+        bool groundedNow=SnowGrounded(true);
+        if(groundedNow){
+            // GenericTransfer asks for a quantity and calls us; native inventory and
+            // WaterSource methods are never involved. The prefab supplies its icon.
+            var supply=waterAsset.Result.GetComponent<WaterSupply>();
+            if(supply==null){Notice(L10n.Pick("原版水资源不可用。","The game's water supply is unavailable."));return;}
+            pickerMode=PickerMode.Snow;
+            picker=panel;
+            try {
+                panel.SetWaterSupplyForGenericTransfer(supply,ItemLiquidVolume.FromLiters(room),
+                    new Action<ItemLiquidVolume>(volume=>{
+                        if(disposed || picker==null)return;
+                        queuedLitres=Mathf.Clamp(volume.ToQuantity(1),0,Mathf.Max(0,SteamPlant.TankCapacity-plant.TankLitres));
+                        ReleasePicker();
+                    }));
+                panel.Enable(true);
+                CaptureAndLabelPicker(panel);
+            } catch {ReleasePicker();throw;}
+            return;
+        }
+        var roomVol=ItemLiquidVolume.FromLiters(room);
+        if(room<=.0005f || roomVol<=ItemLiquidVolume.Zero){
+            Notice(L10n.Pick("锅炉储水箱已满（当前未落稳，无法收集积雪）。","The boiler water tank is already full (not landed — cannot collect snow)."));return;
+        }
+        ReadCarriedWater(out var raw,out var rawVol,out var potable,out var potableVol);
+        var carriedTotal=rawVol+potableVol;
+        if(carriedTotal<=ItemLiquidVolume.Zero){
+            Notice(L10n.Pick("飞艇未落稳无法取雪，且背包中没有可倒入的随身储水。","Cannot collect snow before landing, and you have no carried water in your pack to pour."));return;
+        }
+        var maxTransfer=ItemLiquidVolume.Min(carriedTotal,roomVol);
+        if(maxTransfer<=ItemLiquidVolume.Zero){
+            Notice(L10n.Pick("锅炉储水箱已满（当前未落稳，无法收集积雪）。","The boiler water tank is already full (not landed — cannot collect snow)."));return;
+        }
+        var iconSupply=(rawVol>ItemLiquidVolume.Zero?raw:potable)??waterAsset.Result.GetComponent<WaterSupply>();
+        if(iconSupply==null){Notice(L10n.Pick("原版水资源不可用。","The game's water supply is unavailable."));return;}
+        pickerMode=PickerMode.CarriedWater;
         picker=panel;
         try {
-            panel.SetWaterSupplyForGenericTransfer(supply,ItemLiquidVolume.FromLiters(room),
+            panel.SetWaterSupplyForGenericTransfer(iconSupply,maxTransfer,
                 new Action<ItemLiquidVolume>(volume=>{
                     if(disposed || picker==null)return;
-                    queuedLitres=Mathf.Clamp(volume.ToQuantity(1),0,room);
                     ReleasePicker();
+                    PourCarriedWater(volume);
                 }));
+            if(maxTransfer<Panel_PickWater.s_DeltaLiters && panel.m_numLiters<=ItemLiquidVolume.Zero){
+                panel.m_numLiters=maxTransfer;
+                panel.Refresh();
+            }
             panel.Enable(true);
-            confirmLabel=panel.m_Execute_Button?.GetComponentInChildren<UILabel>(true);
-            allLabel=panel.m_ExecuteAll_Button?.GetComponentInChildren<UILabel>(true);
-            defaultConfirmLabel=confirmLabel?.text;
-            defaultAllLabel=allLabel?.text;
-            defaultTitle=panel.m_Label_Title.text;
-            defaultDescription=panel.m_Label_Description.text;
-            LabelPicker();
+            CaptureAndLabelPicker(panel);
         } catch {ReleasePicker();throw;}
+    }
+
+    void CaptureAndLabelPicker(Panel_PickWater panel)
+    {
+        confirmLabel=panel.m_Execute_Button?.GetComponentInChildren<UILabel>(true);
+        allLabel=panel.m_ExecuteAll_Button?.GetComponentInChildren<UILabel>(true);
+        defaultConfirmLabel=confirmLabel?.text;
+        defaultAllLabel=allLabel?.text;
+        defaultTitle=panel.m_Label_Title.text;
+        defaultDescription=panel.m_Label_Description.text;
+        LabelPicker();
+    }
+
+    static IEnumerable<WaterSupply> EnumerateCarriedSupplies()
+    {
+        var inv=GameManager.GetInventoryComponent();
+        if(inv==null)yield break;
+        var seen=new HashSet<IntPtr>();
+        if(inv.m_Items!=null){
+            foreach(var entry in inv.m_Items){
+                if(entry==null)continue;
+                var gi=entry.m_GearItem;
+                if(gi==null || gi.IsWornOut())continue;
+                var ws=gi.m_WaterSupply;
+                if(ws==null || !seen.Add(ws.Pointer))continue;
+                yield return ws;
+            }
+        }
+        foreach(var gi in new[]{inv.m_WaterSupplyNotPotable,inv.m_WaterSupplyPotable}){
+            if(gi==null || gi.IsWornOut())continue;
+            var ws=gi.m_WaterSupply;
+            if(ws!=null && seen.Add(ws.Pointer))yield return ws;
+        }
+    }
+
+    static void ReadCarriedWater(out WaterSupply? raw,out ItemLiquidVolume rawVol,out WaterSupply? potable,out ItemLiquidVolume potableVol)
+    {
+        raw=null;potable=null;
+        rawVol=ItemLiquidVolume.Zero;potableVol=ItemLiquidVolume.Zero;
+        foreach(var ws in EnumerateCarriedSupplies()){
+            var vol=ws.m_VolumeInLiters;
+            if(vol<=ItemLiquidVolume.Zero)continue;
+            if(ws.m_WaterQuality==LiquidQuality.NonPotable){
+                raw??=ws;rawVol+=vol;
+            }else if(ws.m_WaterQuality==LiquidQuality.Potable){
+                potable??=ws;potableVol+=vol;
+            }
+        }
+    }
+
+    static ItemLiquidVolume DeductCarriedQuality(LiquidQuality quality,ItemLiquidVolume wanted)
+    {
+        var pm=GameManager.GetPlayerManagerComponent();
+        if(pm==null || wanted<=ItemLiquidVolume.Zero)return ItemLiquidVolume.Zero;
+        var list=new List<WaterSupply>();
+        foreach(var ws in EnumerateCarriedSupplies())
+            if(ws.m_WaterQuality==quality && ws.m_VolumeInLiters>ItemLiquidVolume.Zero)list.Add(ws);
+        var used=ItemLiquidVolume.Zero;
+        foreach(var ws in list){
+            if(ws==null)continue;
+            var remaining=wanted-used;
+            if(remaining<=ItemLiquidVolume.Zero)break;
+            var before=ws.m_VolumeInLiters;
+            if(before<=ItemLiquidVolume.Zero)continue;
+            var take=ItemLiquidVolume.Min(before,remaining);
+            pm.RemoveWater(ws,take);
+            var after=ws!=null?ItemLiquidVolume.Max(ItemLiquidVolume.Zero,ws.m_VolumeInLiters):ItemLiquidVolume.Zero;
+            if(before>after)used+=before-after;
+        }
+        return used;
+    }
+
+    void PourCarriedWater(ItemLiquidVolume requested)
+    {
+        if(requested<=ItemLiquidVolume.Zero)return;
+        float room=Mathf.Max(0,SteamPlant.TankCapacity-plant.TankLitres);
+        var roomVol=ItemLiquidVolume.FromLiters(room);
+        var target=ItemLiquidVolume.Min(requested,roomVol);
+        if(target<=ItemLiquidVolume.Zero){
+            Notice(L10n.Pick("锅炉储水箱已满（当前未落稳，无法收集积雪）。","The boiler water tank is already full (not landed — cannot collect snow)."));return;
+        }
+        var rawUsed=DeductCarriedQuality(LiquidQuality.NonPotable,target);
+        var remaining=target-rawUsed;
+        var potableUsed=remaining>ItemLiquidVolume.Zero?DeductCarriedQuality(LiquidQuality.Potable,remaining):ItemLiquidVolume.Zero;
+        float added=Mathf.Min(room,(rawUsed+potableUsed).ToQuantity(1));
+        if(added<=0f)return;
+        plant.AddTankWater(added);
+        pourOnce();
+        Notice(FormatCarriedWaterNotice(rawUsed.ToQuantity(1),potableUsed.ToQuantity(1),added,plant.TankLitres,SteamPlant.TankCapacity));
+    }
+
+    internal static (long RawUnits,long PotableUnits) AllocateCarriedUnits(long requestedUnits,long roomUnits,long rawUnits,long potableUnits)
+    {
+        long target=Math.Min(Math.Max(0,requestedUnits),Math.Max(0,roomUnits));
+        long useRaw=Math.Min(target,Math.Max(0,rawUnits));
+        long usePotable=Math.Min(target-useRaw,Math.Max(0,potableUnits));
+        return (useRaw,usePotable);
+    }
+
+    internal static string FormatCarriedWaterDescription(float selectedLitres,float rawLitres,float potableLitres,float tankLitres,float tankCapacity)
+    {
+        string tank=AirshipOptions.English?$"{tankLitres:0.##}/{tankCapacity:0.##} L":$"{tankLitres:0.##}/{tankCapacity:0.##} 升";
+        if(rawLitres>.0005f && potableLitres>.0005f){
+            if(selectedLitres>.0005f){
+                float useRaw=Mathf.Min(selectedLitres,rawLitres);
+                float usePotable=Mathf.Max(0f,selectedLitres-useRaw);
+                return AirshipOptions.English
+                    ? $"Not landed · Carried water: {useRaw:0.##} L raw + {usePotable:0.##} L potable · Tank {tank}"
+                    : $"无法取雪 · 随身水优先扣生水 {useRaw:0.##} + 饮用水 {usePotable:0.##} 升 · 水箱 {tank}";
+            }
+            return AirshipOptions.English
+                ? $"Not landed · Carried: {rawLitres:0.##} L raw / {potableLitres:0.##} L potable (raw first) · Tank {tank}"
+                : $"无法取雪 · 随身水（生水 {rawLitres:0.##} / 饮用水 {potableLitres:0.##} 升，优先生水）· 水箱 {tank}";
+        }
+        if(rawLitres>.0005f)
+            return AirshipOptions.English
+                ? $"Cannot collect snow · Uses carried non-potable water ({rawLitres:0.##} L carried) · Tank {tank}"
+                : $"当前无法取雪 · 消耗随身非饮用水（持有 {rawLitres:0.##} 升）· 水箱 {tank}";
+        return AirshipOptions.English
+            ? $"Cannot collect snow · Uses carried potable water ({potableLitres:0.##} L carried) · Tank {tank}"
+            : $"当前无法取雪 · 消耗随身饮用水（持有 {potableLitres:0.##} 升）· 水箱 {tank}";
+    }
+
+    internal static string FormatCarriedWaterNotice(float rawLitres,float potableLitres,float addedLitres,float tankLitres,float tankCapacity)
+    {
+        string tank=AirshipOptions.English?$"{tankLitres:0.##} / {tankCapacity:0.##} L":$"{tankLitres:0.##} / {tankCapacity:0.##} 升";
+        if(rawLitres>.0005f && potableLitres>.0005f)
+            return AirshipOptions.English
+                ? $"Poured {addedLitres:0.##} L carried water ({rawLitres:0.##} L non-potable + {potableLitres:0.##} L potable). Tank: {tank}."
+                : $"已从背包倒入随身水 {addedLitres:0.##} 升（非饮用水 {rawLitres:0.##} 升 + 饮用水 {potableLitres:0.##} 升），水箱 {tank}。";
+        if(rawLitres>.0005f)
+            return AirshipOptions.English
+                ? $"Poured {addedLitres:0.##} L carried non-potable water. Tank: {tank}."
+                : $"已从背包倒入非饮用水 {addedLitres:0.##} 升，水箱 {tank}。";
+        return AirshipOptions.English
+            ? $"Poured {addedLitres:0.##} L carried potable water. Tank: {tank}."
+            : $"已从背包倒入饮用水 {addedLitres:0.##} 升，水箱 {tank}。";
     }
 
     void LabelPicker()
     {
         if(picker==null)return;
+        if(pickerMode==PickerMode.CarriedWater){
+            picker.m_Label_Title.text=L10n.Pick("未落稳 · 倒入随身储水","Not landed · Pour carried water");
+            ReadCarriedWater(out _,out var rawVol,out _,out var potableVol);
+            float rawLitres=rawVol.ToQuantity(1),potableLitres=potableVol.ToQuantity(1);
+            float maxAllowed=Mathf.Min(Mathf.Max(0,SteamPlant.TankCapacity-plant.TankLitres),rawLitres+potableLitres);
+            float selected=Mathf.Clamp(picker.m_numLiters.ToQuantity(1),0,maxAllowed);
+            picker.m_Label_Description.text=FormatCarriedWaterDescription(selected,rawLitres,potableLitres,plant.TankLitres,SteamPlant.TankCapacity);
+            if(confirmLabel!=null)confirmLabel.text=PourCarried;
+            if(allLabel!=null)allLabel.text=PourAllCarried;
+            nextLabelRefresh=Time.unscaledTime+.1f;
+            return;
+        }
         picker.m_Label_Title.text=L10n.Pick("收集积雪","Collect snow");
         float litres=picker.m_numLiters.ToQuantity(1);
         var stock=$"{L10n.Pick("储水箱","Water tank")} {plant.TankLitres:0.##} / {SteamPlant.TankCapacity:0.##}{L10n.Pick(" 升"," L")}";
@@ -347,6 +536,7 @@ internal sealed partial class BoilerStation : IDisposable
 
     void ReleasePicker()
     {
+        pickerMode=PickerMode.None;
         if(picker!=null) {
             picker.m_OnGenericTransferWater=null;
             if(defaultTitle!=null)picker.m_Label_Title.text=defaultTitle;
@@ -540,7 +730,7 @@ internal sealed partial class BoilerStation : IDisposable
         }
         if(picker!=null) {
             if(!picker.IsEnabled())ReleasePicker();
-            else if(!SnowGrounded())picker.OnCancel();
+            else if(pickerMode==PickerMode.Snow && !SnowGrounded())picker.OnCancel();
             else if(Time.unscaledTime>=nextLabelRefresh)LabelPicker();
         }
         if(queuedLitres>0)StartSnow();

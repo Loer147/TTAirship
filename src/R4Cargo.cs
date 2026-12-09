@@ -121,7 +121,7 @@ public sealed partial class Mod
     static CargoContact? ClassifyCargoSurface(Transform item,Collider? collider,float distance)
     {
         if(collider==null || !collider.enabled || collider.isTrigger || !collider.gameObject.activeInHierarchy
-            || collider.transform==item || collider.transform.IsChildOf(item) || IsPlayer(collider))return null;
+            || collider.transform==item || collider.transform.IsChildOf(item) || IsPlayer(collider) || IsPlacementCollider(collider))return null;
         if(ship!.Owns(collider))return new(collider,null,true,distance);
         var owner=DeckOwner(collider.transform);
         if(owner!=null){
@@ -684,7 +684,7 @@ public sealed partial class Mod
         var box=R4CabinShape.Envelope;box.Expand(new Vector3(8,2,3));
         var roots=new Dictionary<int,GameObject>();
         foreach(var c in Physics.OverlapBox(t.TransformPoint(box.center),box.extents,t.rotation,~0,QueryTriggerInteraction.Collide)){
-            if(c==null || ship.Owns(c) || IsPlayer(c) || c.transform.IsChildOf(t))continue;
+            if(c==null || ship.Owns(c) || IsPlayer(c) || IsPlacementCollider(c) || c.transform.IsChildOf(t))continue;
             var root=R4CargoIdentity.Root(c.gameObject);
             if(root==null)continue;
             int id=root.GetInstanceID();

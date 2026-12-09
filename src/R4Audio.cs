@@ -659,6 +659,13 @@ internal sealed partial class R4Audio : IDisposable
         else pour.Source.Stop();
     }
 
+    internal void PourOnce()
+    {
+        if(paused || disposed) return;
+        pouring=false;
+        Play(pour,Clip("17-02"));
+    }
+
     internal void SetPaused(bool value)
     {
         if(disposed || value==paused) return;

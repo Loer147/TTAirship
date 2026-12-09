@@ -214,8 +214,8 @@ internal sealed partial class R4CargoPayload
                 case "gear":
                     var gear=GearData(pos,rot,socket);
                     var instance=string.IsNullOrEmpty(Address)
-                        ?GearItem.InstantiateAndDeserializeGearItem(key.Name,gear,null,false,false)
-                        :GearItem.InstantiateAndDeserializeGearItem(new AssetReference(Address),gear,null,false,false);
+                        ?R4GearCompat.InstantiateAndDeserialize(key.Name,gear)
+                        :R4GearCompat.InstantiateAndDeserialize(new AssetReference(Address),gear);
                     created=instance?.gameObject;
                     break;
                 case "placeable":

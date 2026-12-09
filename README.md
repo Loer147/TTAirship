@@ -1,6 +1,6 @@
 # TTAirship · 《漫漫长夜》飞艇
 
-TTAirship adds a steam-powered flying base to Survival Mode in *The Long Dark*. Light an airship signal flare on clear ground, climb aboard, and fire up the boiler. You can carry supplies between regions, cook and craft on board, or rearrange the cabin. Version 1.1.2 supports Chinese and English.
+TTAirship adds a steam-powered flying base to Survival Mode in *The Long Dark*. Light an airship signal flare on clear ground, climb aboard, and fire up the boiler. You can carry supplies between regions, cook and craft on board, or rearrange the cabin. Version 1.1.3 supports Chinese and English.
 
 这是一艘能跨地区飞行的蒸汽飞艇。找块平地，点燃专用信号棒就能召来飞艇。船上可以做饭、制作、休息和布置家具。模组设置支持切换中英文，也可以单独选择船上初始配备的工具。
 
@@ -8,7 +8,7 @@ TTAirship adds a steam-powered flying base to Survival Mode in *The Long Dark*. 
 
 ## Installation / 安装
 
-For the Windows x64 Steam edition of *The Long Dark* 2.60 with MelonLoader 0.7.3. Open the player ZIP and drag its `Mods` folder into the game directory. To use the settings menu, also install ModSettings 2.2.5. DLC destinations require the corresponding DLC. [MelonLoader 0.7.3](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3) · [ModSettings 2.2.5](https://github.com/DigitalzombieTLD/ModSettings/releases/tag/v2.2.5)
+For the Windows x64 Steam edition of *The Long Dark* 2.58–2.61 with MelonLoader 0.7.3. Open the player ZIP and drag its `Mods` folder into the game directory. To use the settings menu, also install ModSettings 2.2.5. DLC destinations require the corresponding DLC. [MelonLoader 0.7.3](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3) · [ModSettings 2.2.5](https://github.com/DigitalzombieTLD/ModSettings/releases/tag/v2.2.5)
 
 安装 MelonLoader 后，退出游戏，把玩家安装包中的 `Mods` 文件夹拖进游戏目录。GitHub 的 **Download ZIP** 下载的是源码。
 
@@ -17,14 +17,14 @@ For the Windows x64 Steam edition of *The Long Dark* 2.60 with MelonLoader 0.7.3
 ### 中文
 
 1. **召唤、登艇。** 在空旷平地点燃「飞艇召唤信号棒」。等飞艇落稳，点外舱门下的梯盖放下梯子，再点梯档，按 W 爬上平台进舱。
-2. **给锅炉加水。** 爬上锅炉旁的梯子，点加水舱盖取雪，把水加进储水箱。再打开给水阀，盯着「锅炉水位」表，把水位控制在 20%～80%。
+2. **给锅炉加水。** 爬上锅炉旁的梯子，点加水舱盖取雪，把水加进储水箱（悬空或搁在障碍物上无法取雪时，点舱盖可倒入随身携带的水）。再打开给水阀，盯着「锅炉水位」表，把水位控制在 20%～80%。
 3. **点火、供汽。** 点炉门生火并添燃料，用进风阀调节火力。等蒸汽压力升起来，打开主蒸汽阀，蒸汽机就能带动螺旋桨。
 4. **起飞、前进。** 点驾驶椅坐下，把气囊杆向左拨到充气档，飞艇会慢慢上升。接近目标高度时拨回中间的平衡档。要向前飞，把桨轴调到水平（0°），开启双桨同步，挂前进档，慢慢推高推力杆。
 
 ### English
 
 1. **Summon the ship and climb aboard.** Light an Airship Signal Flare on clear, level ground. Once the ship lands, click the hatch beneath the exterior door to lower the ladder. Click a rung, then press W to climb to the platform and enter the cabin.
-2. **Fill the boiler.** Climb the ladder beside the boiler and click the filler hatch to collect snow for the reserve tank. Open the feedwater valve and watch the boiler water gauge. Aim for 20–80%.
+2. **Fill the boiler.** Climb the ladder beside the boiler and click the filler hatch to collect snow for the reserve tank (if the hull is off the ground and cannot reach snow, you can pour carried water instead). Open the feedwater valve and watch the boiler water gauge. Aim for 20–80%.
 3. **Raise steam.** Click the firebox door to light the fire and add fuel. Use the air intake to adjust the heat. Once pressure builds, open the main steam valve to power the propellers.
 4. **Take off and fly forward.** Click the pilot’s chair and move the gas lever left to fill the envelope. As you approach the height you want, return the lever to its center balance setting. Set the propellers horizontal (0°), switch on the synchronizer, select forward gear and ease the throttle up.
 

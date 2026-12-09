@@ -337,9 +337,11 @@ public sealed partial class Mod
         Scope(typeof(BreakDown),nameof(BreakDown.SerializeAll),nameof(MaskShipBreakdown));
         Scope(typeof(HarvestableManager),nameof(HarvestableManager.SerializeAll),nameof(MaskShipHarvest));
         Scope(typeof(BrokenDecorationInteraction),nameof(BrokenDecorationInteraction.SerializeAll),nameof(MaskShipRepairs));
-        // In 2.60 the global pass selects only PlacementState.OnPlayer.
-        harmony.Patch(AccessTools.Method(typeof(PlaceableManager),nameof(PlaceableManager.SerializeScenePlacements)),
-            postfix:new HarmonyMethod(typeof(Mod),nameof(FilterShipPlacements)));
+        // SaveSceneData inlines SerializeScenePlacements into Serialize(false);
+        // the global pass Serialize(true) selects only PlacementState.OnPlayer.
+        var serializePlacements=AccessTools.Method(typeof(PlaceableManager),nameof(PlaceableManager.Serialize),new[]{typeof(bool)})
+            ??throw new MissingMethodException(typeof(PlaceableManager).FullName,nameof(PlaceableManager.Serialize));
+        harmony.Patch(serializePlacements,postfix:new HarmonyMethod(typeof(Mod),nameof(FilterShipPlacements)));
         InstallScCargo(harmony);
     }
     sealed class CargoMask
@@ -453,9 +455,9 @@ public sealed partial class Mod
     static void MaskShipBreakdown(out CargoMask __state)=>__state=HideParts(BreakDown.m_BreakDownObjects);
     static void MaskShipHarvest(out CargoMask __state)=>__state=HideParts(HarvestableManager.m_Harvestables);
     static void MaskShipRepairs(out CargoMask __state)=>__state=HideParts(BrokenDecorationInteraction.s_BrokenDecorationItems);
-    static void FilterShipPlacements(PlacementRows __result)
+    static void FilterShipPlacements(bool __0,PlacementRows __result)
     {
-        if(__result==null || !cargoSaveAuthoritative)return;
+        if(__0 || __result==null || !cargoSaveAuthoritative)return;
         var ids=new HashSet<string>(StringComparer.Ordinal);
         foreach(var root in ShipSaveRoots())foreach(var p in root.GetComponentsInChildren<Placeable>(true))
             if(p!=null && R4CargoPayload.OwnedComponent(root,p) && !string.IsNullOrEmpty(p.m_Guid))ids.Add(p.m_Guid);

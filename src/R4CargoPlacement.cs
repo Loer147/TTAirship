@@ -43,6 +43,32 @@ public sealed partial class Mod
     static bool CargoInPlayerUse(GameObject root)
         =>OptionalCargoHeld(root) || CargoInNativeUse(root);
 
+    internal static bool IsPlacementCollider(Collider? c)
+    {
+        if(c==null)return false;
+        var ct=c.transform;
+        if(optionalCargo.Count!=0){
+            for(var p=ct;p!=null;p=p.parent){
+                if(optionalCargo.ContainsKey(p.gameObject.GetInstanceID()))return true;
+            }
+        }
+        var pm=GameManager.GetPlayerManagerComponent();
+        if(pm!=null){
+            if(pm.m_ProxyCollisionVolume==c)return true;
+            if(pm.m_ObjectToPlace is {} ghost){
+                var gt=ghost.transform;
+                if(ct==gt || ct.IsChildOf(gt))return true;
+                if(pm.m_DecorationItemChain is {} chain){
+                    for(int i=0;i<chain.Count;i++){
+                        if(chain[i]?.Item is {} child && (ct==child.transform || ct.IsChildOf(child.transform)))return true;
+                    }
+                }
+            }
+        }
+        var name=c.gameObject.name;
+        return name=="PerfectPlacementProbe" || name=="PerfectPlacementFurnitureProbe" || name=="PerfectPlacementVisualShape";
+    }
+
     static bool CargoInNativeUse(GameObject root)
     {
         var manager=GameManager.GetPlayerManagerComponent();
@@ -113,6 +139,7 @@ public sealed partial class Mod
             else if(i==0 && __state.DestroyOnCancel)CargoLifted(item);
             else CargoRestoreOrLift(item);
         }
+        SettlePendingOptionalCargo(__state.Roots[0],__state.Placed);
         ResetCargoPlacement();
         FinishOrphanedOptionalCargo(__state.Placed);
     }

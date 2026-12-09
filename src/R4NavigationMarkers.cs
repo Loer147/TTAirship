@@ -65,7 +65,7 @@ internal sealed partial class R4Navigation
         if(airwaySceneOnPage!=routeScene || airwayRevision!=R4AirRoutes.Revision){
             airwaySceneOnPage=routeScene;airwayRevision=R4AirRoutes.Revision;markersDirty=true;
         }
-        if(fontAtlas.Dirty)PaintChartText();
+        if((fontAtlas.Dirty || chartTextPending) && chartTextDisplay.Ready){PaintChartText();if(!chartTextPending)RefreshSelection(true);}
         float now=Time.unscaledTime;
         if(!markersDirty && now<nextSnapshot)return;
         nextSnapshot=now+.8f;

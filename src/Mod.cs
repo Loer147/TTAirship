@@ -6,7 +6,7 @@ using System.Reflection;
 using UnityEngine;
 using static TTAirship.AirshipAsset;
 
-[assembly:MelonInfo(typeof(TTAirship.Mod),"TTAirship","1.1.2","Local integration")]
+[assembly:MelonInfo(typeof(TTAirship.Mod),"TTAirship","1.1.3","Local integration")]
 [assembly:MelonGame("Hinterland","TheLongDark")]
 [assembly:MelonPriority(200)]
 namespace TTAirship;
@@ -135,6 +135,7 @@ public sealed partial class Mod:MelonMod
             foreach(var sig in new[]{new[]{typeof(string),typeof(int)},new[]{typeof(SaveSlotInfo)}})
                 HarmonyInstance.Patch(AccessTools.Method(typeof(GameManager),"LoadSaveGameSlot",sig),
                     prefix:new HarmonyMethod(typeof(Mod),nameof(CapturePlacementMarker)),postfix:new HarmonyMethod(typeof(Mod),nameof(LoadedGame)));
+            R4GearCompat.EnsureBound();
             ready=true;
             LoggerInstance.Msg("Ready. Survival airship signal flare enabled.");
         } catch(Exception ex){HarmonyInstance.UnpatchSelf();LoggerInstance.Error(ex);}
@@ -412,7 +413,7 @@ public sealed partial class Mod:MelonMod
     }
     static bool IsPlayer(Collider c)=>player!=null&&(c.transform==player||c.transform.IsChildOf(player));
     static readonly Func<Collider?,bool> outsideFlightObstacle=External;
-    static bool External(Collider? c)=>c!=null&&ship!=null&&!ship.Owns(c)&&!IsPlayer(c)&&!c.transform.IsChildOf(ship.Root.transform)&&!DeckOwns(c.transform);
+    static bool External(Collider? c)=>c!=null&&ship!=null&&!ship.Owns(c)&&!IsPlayer(c)&&!c.transform.IsChildOf(ship.Root.transform)&&!DeckOwns(c.transform)&&!IsPlacementCollider(c);
     static bool ClearBox(Vector3 center,Vector3 extents,Quaternion rotation)
     {
         queryCount++;
@@ -737,7 +738,7 @@ public sealed partial class Mod:MelonMod
     {
         if(!ready || !hudDisplay.Ready)return;
         try{DrawAirshipHud();}
-        catch(Exception error){hudStyle=null;hudFont=null;measuredHudText=null;hudDisplay.Failed(error);}
+        catch(Exception error){if(hudFont!=null)UnityEngine.Object.Destroy(hudFont);hudStyle=null;hudFont=null;measuredHudText=null;hudDisplay.Failed(error);}
     }
     static void DrawAirshipHud()
     {
@@ -746,7 +747,9 @@ public sealed partial class Mod:MelonMod
         else if(LiveHull()&&!Paused()&&boiler?.Busy!=true){
             bool ladderLid=CanAimFromLadder && cockpit.Target is "boiler.fill_lid" or "boiler.water";
             var hint=OnLadder && !ladderLid ? ClimbingHint() :
-                cockpit.Target is "boiler.firebox" or "boiler.fire" && boiler!=null ? boiler.HoverFire : cockpit.GetHint(plant);
+                cockpit.Target is "boiler.firebox" or "boiler.fire" && boiler!=null ? boiler.HoverFire :
+                cockpit.Target is "boiler.fill_lid" or "boiler.water" && boiler!=null ? boiler.HoverWater :
+                cockpit.GetHint(plant);
             if(!string.IsNullOrEmpty(hint))text=text.Length==0?hint:hint+"\n"+text;
             if(controls.Seated && Time.realtimeSinceStartup<seatHelpUntil){
                 var help=R4Controls.SeatHelp(controls.ThirdPerson);

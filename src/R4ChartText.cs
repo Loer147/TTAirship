@@ -15,33 +15,52 @@ internal sealed partial class R4Navigation
     Material? typeInk;
     Mesh? lettering;
     MeshRenderer? letteringRenderer;
-    bool letteringUnavailable;
+    readonly R4Presentation chartTextDisplay=new("艇载地图文字");
+    bool chartTextPending;
     readonly Dictionary<char,CharacterInfo> glyphs=new();
     readonly HashSet<char> requestedGlyphs=new();
     readonly SymbolBatch textBatch=new();
     int chartFontVersion;
 
-    void CreateChartText()
+    void EnsureChartTextLayer()
     {
+        if(typeInk==null)typeInk=Ink("地图地名",new Color(.105f,.095f,.075f),3001);
+        if(lettering==null){
+            lettering=new Mesh{name="航图文字与倍率"};
+            own(lettering);
+            lettering.MarkDynamic();
+        }
+        if(letteringRenderer==null){
+            var layer=Child(chartControls,"航图文字与倍率");
+            layer.gameObject.AddComponent<MeshFilter>().sharedMesh=lettering;
+            letteringRenderer=layer.gameObject.AddComponent<MeshRenderer>();
+            letteringRenderer.sharedMaterial=typeInk;
+            letteringRenderer.shadowCastingMode=ShadowCastingMode.Off;
+            letteringRenderer.receiveShadows=true;
+        }
+    }
+
+    void EnsureChartFont()
+    {
+        if(typeface!=null)return;
         typeface=L10n.InterfaceFont(FontPixels);
         if(typeface==null)throw new InvalidOperationException("航图字体未加载");
         own(typeface);
         typeface.textureRebuildCallback=(Action)fontAtlas.Changed;
-        typeInk=Ink("地图地名",new Color(.105f,.095f,.075f),3001);
-        lettering=new Mesh{name="航图文字与倍率"};own(lettering);lettering.MarkDynamic();
-        var layer=Child(chartControls,"航图文字与倍率");
-        layer.gameObject.AddComponent<MeshFilter>().sharedMesh=lettering;
-        letteringRenderer=layer.gameObject.AddComponent<MeshRenderer>();
-        letteringRenderer.sharedMaterial=typeInk;
-        letteringRenderer.shadowCastingMode=ShadowCastingMode.Off;
-        letteringRenderer.receiveShadows=true;
+        requestedGlyphs.Clear();
+        glyphs.Clear();
+        fontAtlas.Dirty=true;
     }
 
     void PaintChartText()
     {
-        if(letteringUnavailable)return;
+        if(!chartTextDisplay.Ready){
+            chartTextPending=true;
+            return;
+        }
         try {
-            if(lettering==null)CreateChartText();
+            EnsureChartTextLayer();
+            EnsureChartFont();
             // A new glyph can repack the atlas. Request the entire sheet before
             // reading even the first UV, including the zoom legend and fallback.
             bool refresh=fontAtlas.Dirty | requestedGlyphs.Add('□');
@@ -66,15 +85,28 @@ internal sealed partial class R4Navigation
                         b.width/(2*ScreenWidth),b.height/(2*ScreenHeight),line.Text,1,line.Point,true));
                 }
             }
-            var atlas=typeface!.material.mainTexture;
+            var fontMaterial=typeface!.material;
+            if(fontMaterial==null)throw new InvalidOperationException("航图字体材质未加载");
+            fontMaterial.hideFlags|=HideFlags.DontUnloadUnusedAsset;
+            var atlas=fontMaterial.mainTexture;
             if(atlas==null)throw new InvalidOperationException("航图字体纹理未加载");
+            atlas.hideFlags|=HideFlags.DontUnloadUnusedAsset;
             typeInk!.mainTexture=atlas;
             textBatch.Apply(lettering!);
+            chartTextPending=false;
+            if(letteringRenderer!=null && !letteringRenderer.enabled)letteringRenderer.enabled=true;
         } catch(Exception ex) {
-            letteringUnavailable=true;
-            fontAtlas.Dirty=false;
+            chartTextPending=true;
+            if(typeface!=null){
+                UnityEngine.Object.Destroy(typeface);
+                typeface=null;
+            }
+            requestedGlyphs.Clear();
+            glyphs.Clear();
+            fontAtlas.Dirty=true;
             if(letteringRenderer!=null)letteringRenderer.enabled=false;
-            MelonLoader.MelonLogger.Warning($"艇载地图文字无法绘制。仍可用准星查看地名。{ex}");
+            if(selectionLayer!=null && selectionLayer.gameObject.activeSelf)selectionLayer.gameObject.SetActive(false);
+            chartTextDisplay.Failed(ex);
         }
     }
 

@@ -13,11 +13,16 @@ public sealed partial class Mod
     {
         internal readonly GameObject Root;
         internal OptionalPart Parts;
+        internal Transform? PendingLeader;
+        internal Vector3 PendingLocalPosition;
+        internal Quaternion PendingLocalRotation=Quaternion.identity;
         internal OptionalCargo(GameObject root,OptionalPart part){Root=root;Parts=part;}
     }
     static readonly Dictionary<int,OptionalCargo> optionalCargo=new();
     static Func<List<GameObject>>? optionalMembers;
     static FieldInfo? groupLeader,riderOwner,riderList,riderTransform;
+    static Action? clearOptionalContact;
+    static Action<Transform>? followOptionalGroup,followOptionalRiders;
     static int groupCommitDepth;
     static bool groupNeedsSettling;
 
@@ -54,13 +59,54 @@ public sealed partial class Mod
             Patch(group,"CommitGroup",Type.EmptyTypes,nameof(CargoCommitEnded),2);
             Patch(riders,"End",new[]{typeof(bool)},nameof(CargoRidersEnded),1);
             optionalMembers=members;groupLeader=leader;riderOwner=owner;riderList=list;riderTransform=transform;
+            // Optional per-frame sync helpers: failures here must not disable group ownership hooks.
+            try{
+                clearOptionalContact=assembly.GetType("PerfectPlacement.Contact",false) is {} contactType
+                    ?AccessTools.Method(contactType,"Clear",Type.EmptyTypes)?.CreateDelegate<Action>():null;
+            }catch{clearOptionalContact=null;}
+            try{
+                followOptionalGroup=AccessTools.Method(group,"Follow",new[]{typeof(Transform)})?.CreateDelegate<Action<Transform>>();
+            }catch{followOptionalGroup=null;}
+            try{
+                followOptionalRiders=AccessTools.Method(riders,"Follow",new[]{typeof(Transform)})?.CreateDelegate<Action<Transform>>();
+            }catch{followOptionalRiders=null;}
         }catch(Exception e){
             // Other airship hooks share this owner. Remove only this adapter.
             foreach(var (target,patch) in applied){
                 try{h.Unpatch(target,patch);}catch(Exception rollback){MelonLogger.Warning(rollback.Message);}
             }
             optionalMembers=null;groupLeader=null;riderOwner=null;riderList=null;riderTransform=null;
+            clearOptionalContact=null;followOptionalGroup=null;followOptionalRiders=null;
             MelonLogger.Warning("飞艇未接入当前 PerfectPlacement 组合接口："+e.Message);
+        }
+    }
+
+    static void ClearOptionalPlacementContact()
+    {
+        if(clearOptionalContact==null)return;
+        try{clearOptionalContact();}
+        catch{clearOptionalContact=null;}
+    }
+
+    static void FollowOptionalPlacement(Transform? primary)
+    {
+        if(primary==null)return;
+        if(followOptionalGroup!=null && groupLeader?.GetValue(null) is Transform gl && gl==primary){
+            try{followOptionalGroup(primary);}
+            catch{followOptionalGroup=null;}
+        }
+        if(followOptionalRiders!=null && riderOwner?.GetValue(null) is Transform ro && ro==primary){
+            try{followOptionalRiders(primary);}
+            catch{followOptionalRiders=null;}
+        }
+        if(optionalCargo.Count!=0){
+            foreach(var entry in optionalCargo.Values){
+                if(entry.PendingLeader==primary && entry.Root!=null && entry.Root.activeInHierarchy){
+                    entry.Root.transform.SetPositionAndRotation(
+                        primary.TransformPoint(entry.PendingLocalPosition),
+                        primary.rotation*entry.PendingLocalRotation);
+                }
+            }
         }
     }
 
@@ -102,18 +148,67 @@ public sealed partial class Mod
 
     static void FinishOptionalPart(int id,OptionalPart part,bool cancelled)
     {
-        if(!optionalCargo.TryGetValue(id,out var item) || (item.Parts&part)==0)return;
+        if(!optionalCargo.TryGetValue(id,out var item))return;
+        if((item.Parts&part)==0 && !(cancelled && item.PendingLeader!=null))return;
         item.Parts&=~part;
         if(item.Parts!=0)return;
+        if(!cancelled && ship!=null && item.Root!=null){
+            var pm=Il2Cpp.GameManager.GetPlayerManagerComponent();
+            if(pm!=null && pm.m_PendingMeshPlacement && !pm.m_PlacedMesh && pm.m_ObjectToPlace is {} primary && primary!=item.Root){
+                // PerfectPlacement commits riders/groups at AttemptToPlaceMesh, 0.25s before
+                // PlaceMeshInWorld commits the primary support into deckItems. Hold relative poses
+                // across the pending climb and settle bottom-to-top on ExitMeshPlacement.
+                var pt=primary.transform;
+                var rt=item.Root.transform;
+                item.PendingLeader=pt;
+                item.PendingLocalPosition=pt.InverseTransformPoint(rt.position);
+                item.PendingLocalRotation=Quaternion.Inverse(pt.rotation)*rt.rotation;
+                return;
+            }
+        }
         optionalCargo.Remove(id);
         if(ship==null || item.Root==null)return;
         if(cancelled)CargoRestoreOrLift(item.Root);
         else CargoWorldPlacement(item.Root);
     }
 
+    static void SettlePendingOptionalCargo(GameObject? primaryRoot,bool placed)
+    {
+        if(optionalCargo.Count==0)return;
+        var deferred=optionalCargo
+            .Where(pair=>pair.Value.Parts==0 && pair.Value.PendingLeader!=null &&
+                (primaryRoot==null || pair.Value.PendingLeader==primaryRoot.transform))
+            .ToList();
+        if(deferred.Count==0)return;
+        if(placed && ship!=null){
+            foreach(var (_,entry) in deferred){
+                if(entry.PendingLeader!=null && entry.Root!=null && entry.Root.activeInHierarchy){
+                    entry.Root.transform.SetPositionAndRotation(
+                        entry.PendingLeader.TransformPoint(entry.PendingLocalPosition),
+                        entry.PendingLeader.rotation*entry.PendingLocalRotation);
+                }
+            }
+            Physics.SyncTransforms();
+            deferred.Sort((a,b)=>(a.Value.Root!=null?a.Value.Root.transform.position.y:float.NegativeInfinity)
+                .CompareTo(b.Value.Root!=null?b.Value.Root.transform.position.y:float.NegativeInfinity));
+            foreach(var (id,entry) in deferred){
+                optionalCargo.Remove(id);
+                if(entry.Root==null)continue;
+                CargoWorldPlacement(entry.Root);
+                Physics.SyncTransforms();
+            }
+            return;
+        }
+        foreach(var (id,entry) in deferred){
+            optionalCargo.Remove(id);
+            if(ship!=null && entry.Root!=null)CargoRestoreOrLift(entry.Root);
+        }
+    }
+
     static void FinishOptionalParts(OptionalPart part,bool cancelled)
     {
         if(optionalCargo.Count==0)return;
+        if(!cancelled && ship!=null)Physics.SyncTransforms();
         foreach(int id in optionalCargo.Keys.ToArray())FinishOptionalPart(id,part,cancelled);
     }
 
@@ -121,7 +216,9 @@ public sealed partial class Mod
     {
         if(!__result || __0==null || optionalCargo.Count==0)return;
         var item=R4CargoIdentity.Root(__0);
-        if(item!=null)FinishOptionalPart(item.GetInstanceID(),OptionalPart.Group,false);
+        if(item==null)return;
+        if(ship!=null)Physics.SyncTransforms();
+        FinishOptionalPart(item.GetInstanceID(),OptionalPart.Group,false);
     }
 
     static void CargoGroupCleared(bool __0)
@@ -157,7 +254,15 @@ public sealed partial class Mod
         if(!ReferenceEquals(ship,owner))yield break;
         foreach(var pair in previous){
             if(!optionalCargo.TryGetValue(pair.Key,out var current) || !ReferenceEquals(current,pair.Value))continue;
-            FinishOptionalPart(pair.Key,OptionalPart.Group|OptionalPart.Furniture,!placed);
+            if(current.Parts==0){
+                optionalCargo.Remove(pair.Key);
+                if(current.Root!=null){
+                    if(!placed)CargoRestoreOrLift(current.Root);
+                    else{Physics.SyncTransforms();CargoWorldPlacement(current.Root);}
+                }
+            }else{
+                FinishOptionalPart(pair.Key,OptionalPart.Group|OptionalPart.Furniture,!placed);
+            }
         }
     }
 }

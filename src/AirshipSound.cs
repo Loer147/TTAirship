@@ -78,6 +78,13 @@ internal sealed class AirshipSound : IDisposable
         catch(Exception error){Mute("加水",error);}
     }
 
+    internal void PourOnce()
+    {
+        if(driver==null)return;
+        try{driver.PourOnce();}
+        catch(Exception error){Mute("加水",error);}
+    }
+
     internal void Climb(ref float travel,float metres,float spacing,Vector3 position)
     {
         if(climbMuted)return;

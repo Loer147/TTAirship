@@ -64,7 +64,7 @@ public sealed partial class Mod
         try{cabinSnow=new R4CabinSnow(ship.Root.transform);}catch(Exception error){snowDisplay.Failed(error);}
         tailWind=ship.TailWind;
         audio=ship.Sound;
-        boiler=new BoilerStation(ship.Root.transform,new Vector3(0,.58f,13.10f),plant,Grounded,audio.Pour);
+        boiler=new BoilerStation(ship.Root.transform,new Vector3(0,.58f,13.10f),plant,Grounded,audio.Pour,audio.PourOnce);
         double burnAtDeparture=boiler.RestoreFire(saved.Fire,saved.FuelBanked,saved.RawFuelMinutesAtSave,
             saved.BurnMinutesAtSave,saved.HeatAtSave,saved.SavedAtHours,lastHours);
         if(saved.SignalLandingHours is double recalled){
@@ -313,14 +313,46 @@ public sealed partial class Mod
         p=candidate;
         return true;
     }
+    const float MaxSnowGroundClearance=2.65f, MinNearSnowSpanZ=5f;
+    const int MinNearSnowHits=4;
+
     static bool Grounded()
     {
         if(ship==null||plant.ForwardSpeed*plant.ForwardSpeed+plant.SideSpeed*plant.SideSpeed>.12f*.12f||
             Mathf.Abs(actualVertical)>.10f||Mathf.Abs(actualTurn)>.3f)return false;
         var t=ship.Root.transform;
+        var pos=t.position;var rot=t.rotation;
+        // Require actual downward support; hovering freely in mid-air cannot qualify.
+        if(ClearPose(pos-Vector3.up*.10f,rot,Vector3.down*.10f))return false;
         // The lower exterior skin is the support. A rotor or a door brushing
         // a wall cannot qualify as landing, even if it stopped a flight sweep.
-        return HasHullSupport(t.position,t.rotation);
+        foreach(var probe in landingProbes){
+            var p=pos+rot*probe;
+            if(SurfaceBelow(p+Vector3.up*.16f,.33f,out _))return true;
+        }
+        return HasNearSnowGround(pos,rot);
+    }
+    static bool HasNearSnowGround(Vector3 position,Quaternion rotation)
+    {
+        if(ship==null || landingProbes.Length==0)return false;
+        float keelY=ship.Data.Bounds[0][1];
+        return SupportsNearSnowGround(landingProbes,keelY,position,rotation,
+            (origin,distance)=>SurfaceBelow(origin,distance,out _,minNormalY:.45f,forClimber:true));
+    }
+    internal static bool SupportsNearSnowGround(Vector3[] probes,float keelY,Vector3 position,Quaternion rotation,Func<Vector3,float,bool> hasGroundBelow)
+    {
+        int hits=0;
+        float minZ=float.PositiveInfinity,maxZ=float.NegativeInfinity;
+        foreach(var probe in probes){
+            float drop=Mathf.Max(.33f,Mathf.Max(0f,probe.y-keelY)+.16f+MaxSnowGroundClearance);
+            var p=position+rotation*probe;
+            if(!hasGroundBelow(p+Vector3.up*.16f,drop))continue;
+            hits++;
+            if(probe.z<minZ)minZ=probe.z;
+            if(probe.z>maxZ)maxZ=probe.z;
+            if(hits>=MinNearSnowHits && maxZ-minZ>=MinNearSnowSpanZ)return true;
+        }
+        return false;
     }
     static bool HasHullSupport(Vector3 position,Quaternion rotation)
     {

@@ -49,6 +49,9 @@ public sealed partial class Mod
         placementHit=null;
         var owner=PlacementShip;
         if(owner==null || root==null || __instance.m_ObjectToPlace!=root)return;
+        // Sync current LateUpdate ghost transforms so Collider.bounds matches
+        // the newly posed preview before checking floor/face support.
+        Physics.SyncTransforms();
         // Last postfix uses the position after PerfectPlacement may have
         // changed it. A raw native hit only counts if it still fits this pose.
         placementAnchor=FindPlacementAnchor(owner,root,hit,__instance.m_ObjectToPlaceDecorationItem!=null);
@@ -103,10 +106,10 @@ public sealed partial class Mod
         if(__instance.m_LastGearPlacePoint!=null){placementAnchor=null;return;}
         var item=root.transform;
         var anchor=placementAnchor;
-        if(anchor==null || !MatchesPlacement(anchor,owner,root)){
+        if(anchor==null || !MatchesPlacement(anchor,owner,root) || !SamePlacementPosition(item,anchor)){
             Physics.SyncTransforms();
             anchor=FindPlacementAnchor(owner,root,null,__instance.m_ObjectToPlaceDecorationItem!=null);
-        }else if(SamePlacementPosition(item,anchor)){
+        }else{
             // Rotation input can run between the last preview and the click.
             var rotation=anchor.SurfaceRotation*(Quaternion.Inverse(anchor.WorldRotation)*item.rotation);
             anchor=anchor with {SurfaceRotation=rotation};
@@ -119,34 +122,85 @@ public sealed partial class Mod
     {
         if(__state==null || !__instance.m_PendingMeshPlacement || __instance.m_PlacedMesh ||
             __instance.m_ObjectToPlace!=__state.Root)return;
-        if(FollowPendingPlacement(__state))Physics.SyncTransforms();
+        var item=__state.Root.transform;
+        var support=__state.Surface.transform;
+        var settled=__state;
+        if((item.position-__state.WorldPosition).sqrMagnitude>1e-10f || Quaternion.Angle(item.rotation,__state.WorldRotation)>.001f){
+            var envelope=R4CabinShape.Envelope;
+            envelope.Expand(new Vector3(9,4,5));
+            if(envelope.Contains(__state.Ship.Root.transform.InverseTransformPoint(item.position))){
+                settled=__state with {
+                    WorldPosition=item.position,
+                    WorldRotation=item.rotation,
+                    SurfacePosition=support.InverseTransformPoint(item.position),
+                    SurfaceRotation=Quaternion.Inverse(support.rotation)*item.rotation
+                };
+            }
+        }
+        placementAnchor=settled;
+        bool moved=FollowPendingPlacement(settled,__instance);
+        if(!moved)SyncCarriedPlacementFollowers(__instance,item);
+        Physics.SyncTransforms();
     }
 
     static partial void CarryPendingPlacement()
     {
-        var anchor=pendingPlacement;
-        if(anchor==null)return;
-        var owner=PlacementShip;
         var manager=GameManager.GetPlayerManagerComponent();
-        var root=anchor.Root;
-        if(owner==null || manager==null || root==null || !root.activeInHierarchy ||
-            !manager.m_PendingMeshPlacement || manager.m_PlacedMesh || manager.m_ObjectToPlace!=root ||
-            !MatchesPlacement(anchor,owner,root) || !(ClassifyCargoSurface(root.transform,anchor.Surface,0) is {Aboard:true})){
-            pendingPlacement=null;
+        if(manager?.m_ObjectToPlace!=null)ClearOptionalPlacementContact();
+        var owner=PlacementShip;
+        if(owner==null || manager==null)return;
+        if(pendingPlacement is {} anchor){
+            var root=anchor.Root;
+            if(root==null || !root.activeInHierarchy || !manager.m_PendingMeshPlacement || manager.m_PlacedMesh ||
+                manager.m_ObjectToPlace!=root || !MatchesPlacement(anchor,owner,root) ||
+                !(ClassifyCargoSurface(root.transform,anchor.Surface,0) is {Aboard:true})){
+                pendingPlacement=null;
+                return;
+            }
+            FollowPendingPlacement(anchor,manager);
+            placementAnchor=pendingPlacement;
             return;
         }
-        FollowPendingPlacement(anchor);
+        if(placementAnchor is not {} preview || manager.m_PendingMeshPlacement || manager.m_PlacedMesh || manager.m_LastGearPlacePoint!=null)return;
+        var previewRoot=preview.Root;
+        if(previewRoot==null || !previewRoot.activeInHierarchy || manager.m_ObjectToPlace!=previewRoot ||
+            !MatchesPlacement(preview,owner,previewRoot) || !SamePlacementPosition(previewRoot.transform,preview) ||
+            !(ClassifyCargoSurface(previewRoot.transform,preview.Surface,0) is {Aboard:true}))return;
+        var item=previewRoot.transform;
+        var surfaceRotation=preview.SurfaceRotation*(Quaternion.Inverse(preview.WorldRotation)*item.rotation);
+        var updated=preview with {SurfaceRotation=surfaceRotation};
+        ApplyPlacementPose(updated,manager,out var worldPos,out var worldRot);
+        placementAnchor=updated with {WorldPosition=worldPos,WorldRotation=worldRot};
     }
 
-    static bool FollowPendingPlacement(PlacementAnchor anchor)
+    static void SyncCarriedPlacementFollowers(PlayerManager? manager,Transform primary)
+    {
+        if(manager!=null && manager.m_ObjectToPlace==primary.gameObject && manager.m_ObjectToPlaceDecorationItem!=null &&
+            manager.m_DecorationItemChain is {Count:>0})
+            manager.ApplyObjectPositionToDecorationItemChain();
+        FollowOptionalPlacement(primary);
+    }
+
+    static bool ApplyPlacementPose(PlacementAnchor anchor,PlayerManager? manager,out Vector3 worldPos,out Quaternion worldRot)
     {
         var item=anchor.Root.transform;
         var support=anchor.Surface.transform;
         var position=support.TransformPoint(anchor.SurfacePosition);
         var rotation=support.rotation*anchor.SurfaceRotation;
         bool moved=(item.position-position).sqrMagnitude>1e-10f || Quaternion.Angle(item.rotation,rotation)>.001f;
-        if(moved)item.SetPositionAndRotation(position,rotation);
-        pendingPlacement=anchor with {WorldPosition=item.position,WorldRotation=item.rotation};
+        if(moved){
+            item.SetPositionAndRotation(position,rotation);
+            SyncCarriedPlacementFollowers(manager,item);
+        }
+        worldPos=item.position;
+        worldRot=item.rotation;
+        return moved;
+    }
+
+    static bool FollowPendingPlacement(PlacementAnchor anchor,PlayerManager? manager=null)
+    {
+        bool moved=ApplyPlacementPose(anchor,manager??GameManager.GetPlayerManagerComponent(),out var worldPos,out var worldRot);
+        pendingPlacement=anchor with {WorldPosition=worldPos,WorldRotation=worldRot};
         return moved;
     }
 
@@ -164,7 +218,9 @@ public sealed partial class Mod
             // Use the confirmed, support-relative point even if a later native
             // or optional placement callback rewrote the world-space ghost.
             __state=placementAnchor=preview;
-            if(FollowPendingPlacement(preview))Physics.SyncTransforms();
+            bool moved=FollowPendingPlacement(preview,__instance);
+            if(!moved)SyncCarriedPlacementFollowers(__instance,preview.Root.transform);
+            Physics.SyncTransforms();
             return;
         }
         Physics.SyncTransforms();
@@ -221,5 +277,6 @@ public sealed partial class Mod
         // confirmed local pose before the next rendered frame.
         PositionCargo(item);
         item.Freeze();
+        Physics.SyncTransforms();
     }
 }

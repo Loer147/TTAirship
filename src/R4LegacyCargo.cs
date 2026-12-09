@@ -138,7 +138,7 @@ internal sealed class R4LegacyCargo
             }else if(originalGear!=null){
                 var state=Utils.DeserializeObject<GearItemSaveDataProxy>(originalGear);
                 state.m_Position=pos;state.m_Rotation=rot;
-                created=GearItem.InstantiateAndDeserializeGearItem(key.Name,state,null,false,false)?.gameObject
+                created=R4GearCompat.InstantiateAndDeserialize(key.Name,state)?.gameObject
                     ??throw new InvalidDataException("原版物品快照尚未恢复 "+key.Name);
             }else if(box!=null){
                 created=CustomSpawnedItemManager.SpawnBigItem(box.m_Address)?.gameObject

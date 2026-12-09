@@ -79,7 +79,12 @@ internal sealed partial class R4Navigation
     internal R4Navigation(Transform shipRoot,Action<UObject> own,Action<Collider,string> register,
         R4Refinished artKit)
     {
-        this.own=own;
+        this.own=resource=>{
+            if(resource!=null){
+                resource.hideFlags|=HideFlags.DontUnloadUnusedAsset;
+                own(resource);
+            }
+        };
         board=Child(shipRoot,"航图台");
         board.localPosition=Center;
         board.localRotation=Quaternion.LookRotation(-Normal,Top);

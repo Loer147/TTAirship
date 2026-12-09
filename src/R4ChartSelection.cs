@@ -126,7 +126,7 @@ internal sealed partial class R4Navigation
                 MuteSelectionName(selectionOnSheet?p:null);
             }
         }
-        if(!selectionOnSheet || letteringUnavailable){
+        if(!selectionOnSheet || chartTextPending || !chartTextDisplay.Ready){
             if(selectionLayer!=null && selectionLayer.gameObject.activeSelf)selectionLayer.gameObject.SetActive(false);
             return;
         }
@@ -240,8 +240,8 @@ internal sealed partial class R4Navigation
 
     void PaintSelection(string name,int meters,bool distanceOnly)
     {
-        if(lettering==null || fontAtlas.Dirty || name.Any(c=>!requestedGlyphs.Contains(c)))PaintChartText();
-        if(letteringUnavailable)return;
+        if(lettering==null || chartTextPending || fontAtlas.Dirty || name.Any(c=>!requestedGlyphs.Contains(c)))PaintChartText();
+        if(chartTextPending || !chartTextDisplay.Ready || lettering==null || typeInk==null)return;
         if(selectionLayer==null)CreateSelectionLayer();
         var layer=selectionLayer!;
         var box=selectionTextBounds;float width=box.width;
