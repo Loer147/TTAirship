@@ -1,12 +1,12 @@
-﻿《漫漫长夜》飞艇模组 TTAirship 1.1.4
+﻿《漫漫长夜》飞艇模组 TTAirship 1.1.5
 
 这艘飞艇是可以开走的生存基地。船上自带工作台和大灶台，你可以在途中做饭、制作和休息，也可以在舱内按 Y 重新摆放家具。
 
 安装
 
-已经装好 MelonLoader 0.7.3 的话，退出游戏，把飞艇 ZIP 里的 Mods 文件夹拖进《漫漫长夜》游戏目录，允许合并，就装好了。更新旧版时，覆盖同名 DLL 即可。
+已经装好 MelonLoader 0.7.3 的话，退出游戏，把飞艇 ZIP 里的 Mods 和 Plugins 两个文件夹一起拖进《漫漫长夜》游戏目录，允许合并，就装好了（Plugins\TTAirshipAudio.dll 用来自动开启游戏的自定义音效通道，与已安装的 AudioCore 完全兼容、互不冲突）。更新旧版时，覆盖同名 DLL 即可。
 
-游戏目录可以从 Steam 库打开。右键《漫漫长夜》，点「管理 → 浏览本地文件」。打开后能看到 tld.exe。装好后的文件位置是 TheLongDark\Mods\TTAirship.dll。
+游戏目录可以从 Steam 库打开。右键《漫漫长夜》，点「管理 → 浏览本地文件」。打开后能看到 tld.exe。装好后的文件位置是 TheLongDark\Mods\TTAirship.dll 和 TheLongDark\Plugins\TTAirshipAudio.dll。
 
 第一次装 Mod 的玩家，先从下面的官方页面下载 MelonLoader 0.7.3 的 Windows 64 位压缩包，把包内文件全部解压到同一个游戏目录，让 MelonLoader 文件夹和 tld.exe 并排。再解压飞艇 ZIP，照常从 Steam 启动游戏即可。
 https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3

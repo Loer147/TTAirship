@@ -1,10 +1,10 @@
-TTAirship 1.1.4 for The Long Dark
+TTAirship 1.1.5 for The Long Dark
 
 The airship is a mobile base for Survival Mode. It comes with a workbench, a cooking stove and room for your supplies. Press Y inside the cabin to rearrange the furniture.
 
 Installation and settings
 
-With the game closed, open the ZIP and drag its Mods folder into your TheLongDark folder. You can find it by right-clicking The Long Dark in your Steam library and choosing Manage > Browse local files. The installed file should be TheLongDark\Mods\TTAirship.dll. When upgrading, replace the old copy.
+With the game closed, open the ZIP and drag both its Mods and Plugins folders into your TheLongDark folder. You can find it by right-clicking The Long Dark in your Steam library and choosing Manage > Browse local files. The installed files should be TheLongDark\Mods\TTAirship.dll and TheLongDark\Plugins\TTAirshipAudio.dll (TTAirshipAudio automatically enables Unity's audio channel for custom airship sound effects and coexists safely with AudioCore if already installed). When upgrading, replace the old files.
 
 This version supports the Windows 64-bit Steam release of The Long Dark 2.58–2.61 with MelonLoader 0.7.3. If this is your first mod, extract the Windows x64 MelonLoader archive into the same game folder first. If prompted, install the x64 .NET 6 Desktop Runtime and Microsoft Visual C++ Redistributable. Flights to DLC regions require the corresponding DLC.
 https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3

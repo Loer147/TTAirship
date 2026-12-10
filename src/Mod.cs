@@ -6,7 +6,7 @@ using System.Reflection;
 using UnityEngine;
 using static TTAirship.AirshipAsset;
 
-[assembly:MelonInfo(typeof(TTAirship.Mod),"TTAirship","1.1.4","Local integration")]
+[assembly:MelonInfo(typeof(TTAirship.Mod),"TTAirship","1.1.5","Local integration")]
 [assembly:MelonGame("Hinterland","TheLongDark")]
 [assembly:MelonPriority(200)]
 namespace TTAirship;
@@ -97,6 +97,9 @@ public sealed partial class Mod:MelonMod
     static (int Frame,double Motion,double Snow,double Glass,double Lighting,bool Chart,bool Orbit) lastVisualWork;
     static float diagnosticStart;
 
+    public override void OnEarlyInitializeMelon()=>R4UnityAudioEnabler.EnsureEnabledEarly();
+    public override void OnPreSupportModule()=>R4UnityAudioEnabler.EnsureEnabledEarly();
+
     public override void OnInitializeMelon()
     {
         try {
@@ -170,8 +173,8 @@ public sealed partial class Mod:MelonMod
 
             ready=true;
             LoggerInstance.Msg(degradedSubsystems.Count==0
-                ? "Ready. Survival airship signal flare enabled (1.1.4)."
-                : $"Ready with {degradedSubsystems.Count} paused peripheral subsystem(s) (1.1.4).");
+                ? "Ready. Survival airship signal flare enabled (1.1.5)."
+                : $"Ready with {degradedSubsystems.Count} paused peripheral subsystem(s) (1.1.5).");
         } catch(Exception ex){EnterVaultReadOnlyMode(ex);}
     }
     void Patch(Type type,string method,string? prefix,string? postfix)=>PatchCore(type,method,prefix,postfix);
@@ -252,6 +255,7 @@ public sealed partial class Mod:MelonMod
         try {
             RefreshLanguage();
             if(GameManager.IsMainMenuActive()){
+                R4UnityAudioEnabler.ClearBanner();
                 ResetVaultSessionState();
                 if(ship!=null||standbyHull!=null||loaded||faulted)Reset();
                 return;
@@ -548,6 +552,7 @@ public sealed partial class Mod:MelonMod
         boardingCamera=fps.GetCameraComponent();
         aboard=true;capsule.radius=.3f;capsule.slopeLimit=60;capsule.stepOffset=Mathf.Max(oldStep,.22f);
         if(boardingCamera!=null){oldNear=boardingCamera.nearClipPlane;boardingCamera.nearClipPlane=.05f;}
+        R4UnityAudioEnabler.CheckRuntimeOnBoard();
     }
     static void MovePlayerFeet(Vector3 feet,float clearance=.03f)
     {
@@ -794,6 +799,8 @@ public sealed partial class Mod:MelonMod
     static void DrawAirshipHud()
     {
         string text=Time.realtimeSinceStartup<messageUntil?message:"";
+        var audioNotice=R4UnityAudioEnabler.ActiveBanner(Time.realtimeSinceStartup);
+        if(!string.IsNullOrEmpty(audioNotice))text=text.Length==0?audioNotice:text+"\n"+audioNotice;
         if(chartFocused)text=chartHover??"";
         else if(LiveHull()&&!Paused()&&boiler?.Busy!=true){
             bool ladderLid=CanAimFromLadder && cockpit.Target is "boiler.fill_lid" or "boiler.water";
