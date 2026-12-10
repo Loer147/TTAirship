@@ -6,7 +6,7 @@ using System.Reflection;
 using UnityEngine;
 using static TTAirship.AirshipAsset;
 
-[assembly:MelonInfo(typeof(TTAirship.Mod),"TTAirship","1.1.3","Local integration")]
+[assembly:MelonInfo(typeof(TTAirship.Mod),"TTAirship","1.1.4","Local integration")]
 [assembly:MelonGame("Hinterland","TheLongDark")]
 [assembly:MelonPriority(200)]
 namespace TTAirship;
@@ -101,67 +101,102 @@ public sealed partial class Mod:MelonMod
     {
         try {
             AirshipOptions.Initialize();
-            Patch(typeof(vp_FPSController),"Update",nameof(BeforeMotor),nameof(AfterMotor));
-            Patch(typeof(vp_FPSController),"Jump",nameof(BeforeJump),null);
-            Patch(typeof(vp_FPSCamera),"LateUpdate",null,nameof(AfterCamera));
-            Patch(typeof(vp_FPSCamera),"UpdateMouseLook",nameof(AllowChartMouseLook),null);
-            Patch(typeof(InputManager),"ShowCursor",nameof(BeforeShowGameCursor),null);
-            Patch(typeof(InputManager),"ExecuteOpenMapAction",nameof(BeforePilotMapAction),null);
-            Patch(typeof(Panel_Map),"ResetToNormal",null,nameof(AfterMapPageReset));
-            Patch(typeof(Panel_Map),"Update",null,nameof(AfterMapLocationUpdate));
-            HarmonyInstance.Patch(AccessTools.Method(typeof(Panel_Map),"Enable",new[]{typeof(bool),typeof(bool)}),
-                postfix:new HarmonyMethod(typeof(Mod),nameof(AfterMapLocationEnable)));
-            var composite=AccessTools.Method(typeof(CameraGlobalRT),"OnPreCull");
-            HarmonyInstance.Patch(composite,prefix:new HarmonyMethod(typeof(Mod),nameof(BeforeFlightRender)),
-                finalizer:new HarmonyMethod(typeof(Mod),nameof(EndFlightRender)));
-            Patch(typeof(QualitySettingsManager),"GetCurrentQualitySettings",null,nameof(QualityForFlightRender));
-            HarmonyInstance.Patch(AccessTools.Method(typeof(CameraGlobalRT),"RenderScene"),
-                prefix:new HarmonyMethod(typeof(Mod),nameof(BeforeRenderScene)),
-                finalizer:new HarmonyMethod(typeof(Mod),nameof(AfterRenderScene)));
-            BoilerStation.PatchPanels(HarmonyInstance);
-            R4CabinEnvironment.Install(HarmonyInstance);
-            InstallCargoPlacement(HarmonyInstance);
-            InstallCargoOwnership(HarmonyInstance);
-            InstallVoyages();
-            InstallSignalFlare();
-            InstallChartExit();
-            R4CargoSafehouse.Install(HarmonyInstance);
-            Patch(typeof(PlayerManager),nameof(PlayerManager.GetInteractiveObjectUnderCrosshairs),null,nameof(InteriorUnderCrosshairs));
-            Patch(typeof(GearItem),nameof(GearItem.PerformInteraction),nameof(MoveInteriorGear),null);
-            R14Catalog.Install(HarmonyInstance);
-            R4CabinFog.Install(HarmonyInstance);
-            foreach(var n in new[]{"GetInteractPressed","GetInteractReleased","GetFirePressed","GetFireReleased","GetAltFirePressed","GetAltFire","GetAltFireReleased","GetCrouchPressed","GetReloadPressed","GetRadialButton","GetRadialButtonHeldDown","GetAutoWalkDown","GetEquipPressed","GetHolsterPressed","GetStartFirePressed","GetOpenActionsPanelPressed","GetOpenActionsPanelHeldDown"})
-                Patch(typeof(InputManager),n,null,nameof(FilterAction));
-            foreach(var sig in new[]{new[]{typeof(string),typeof(int)},new[]{typeof(SaveSlotInfo)}})
-                HarmonyInstance.Patch(AccessTools.Method(typeof(GameManager),"LoadSaveGameSlot",sig),
-                    prefix:new HarmonyMethod(typeof(Mod),nameof(CapturePlacementMarker)),postfix:new HarmonyMethod(typeof(Mod),nameof(LoadedGame)));
-            R4GearCompat.EnsureBound();
+            // Tier 0: keep save vault protection & load tracking online even if core fails.
+            InstallVaultGuard();
+
+            // Tier 1: core flight, cargo isolation, and ship persistence.
+            try {
+                R4GearCompat.EnsureCoreBound();
+                PatchCore(typeof(vp_FPSController),"Update",nameof(BeforeMotor),nameof(AfterMotor));
+                PatchCore(typeof(vp_FPSCamera),"LateUpdate",null,nameof(AfterCamera));
+                PatchCore(typeof(InputManager),"ShowCursor",nameof(BeforeShowGameCursor),null);
+                InstallVoyagesCore();
+                InstallCargoPlacement(HarmonyInstance);
+                InstallCargoOwnershipCore(HarmonyInstance);
+                R14Catalog.InstallCore(HarmonyInstance);
+                PatchCore(typeof(PlayerManager),nameof(PlayerManager.GetInteractiveObjectUnderCrosshairs),null,nameof(InteriorUnderCrosshairs));
+                PatchCore(typeof(GearItem),nameof(GearItem.PerformInteraction),nameof(MoveInteriorGear),null);
+            } catch(Exception coreEx) {
+                EnterVaultReadOnlyMode(coreEx);
+                return;
+            }
+
+            // Tier 2: peripheral experience subsystems (isolated fuses).
+            TryInstallPeripheral("飞行视觉与画质","flight rendering & quality",h=>{
+                var composite=R4GearCompat.ResolveHarmonyTarget(typeof(CameraGlobalRT),"OnPreCull");
+                h.Patch(composite,prefix:new HarmonyMethod(typeof(Mod),nameof(BeforeFlightRender)),
+                    finalizer:new HarmonyMethod(typeof(Mod),nameof(EndFlightRender)));
+                PatchOn(h,typeof(QualitySettingsManager),"GetCurrentQualitySettings",null,nameof(QualityForFlightRender));
+                h.Patch(R4GearCompat.ResolveHarmonyTarget(typeof(CameraGlobalRT),"RenderScene"),
+                    prefix:new HarmonyMethod(typeof(Mod),nameof(BeforeRenderScene)),
+                    finalizer:new HarmonyMethod(typeof(Mod),nameof(AfterRenderScene)));
+            });
+
+            TryInstallPeripheral("驾驶视角与地图快捷键","cockpit view & map hotkey",h=>{
+                PatchOn(h,typeof(vp_FPSController),"Jump",nameof(BeforeJump),null);
+                PatchOn(h,typeof(vp_FPSCamera),"UpdateMouseLook",nameof(AllowChartMouseLook),null);
+                PatchOn(h,typeof(InputManager),"ExecuteOpenMapAction",nameof(BeforePilotMapAction),null);
+                PatchOn(h,typeof(InputManager),"ExecuteOpenMapActionFromObjective",nameof(BeforePilotMapAction),null,new[]{typeof(string)});
+                PatchOn(h,typeof(Panel_Map),"ResetToNormal",null,nameof(AfterMapPageReset));
+                PatchOn(h,typeof(Panel_Map),"Update",null,nameof(AfterMapLocationUpdate));
+                h.Patch(R4GearCompat.ResolveHarmonyTarget(typeof(Panel_Map),"Enable",new[]{typeof(bool),typeof(bool)}),
+                    postfix:new HarmonyMethod(typeof(Mod),nameof(AfterMapLocationEnable)));
+                InstallChartExit(h);
+            });
+
+            TryInstallPeripheral("驾驶按键过滤","cockpit action filter",h=>{
+                int patched=0;
+                foreach(var n in new[]{"GetInteractPressed","GetInteractReleased","GetFirePressed","GetFireReleased","GetAltFirePressed","GetAltFire","GetAltFireReleased","GetCrouchPressed","GetReloadPressed","GetRadialButton","GetRadialButtonHeldDown","GetAutoWalkDown","GetEquipPressed","GetHolsterPressed","GetStartFirePressed","GetOpenActionsPanelPressed","GetOpenActionsPanelHeldDown"})
+                {
+                    try{PatchOn(h,typeof(InputManager),n,null,nameof(FilterAction));patched++;}
+                    catch(Exception ex){MelonLogger.Warning($"[TTAirship] 输入过滤项 InputManager.{n} 已跳过：{ex.Message}");}
+                }
+                if(patched==0)throw new MissingMethodException(typeof(InputManager).FullName,"InputManager action hooks");
+            });
+
+            TryInstallPeripheral("锅炉面板与进度条","boiler panels & progress bar",h=>{
+                BoilerStation.PatchPanels(h);
+                R4GearCompat.EnsureProgressBarBound();
+            });
+            TryInstallPeripheral("舱内室温系统","cabin temperature",R4CabinEnvironment.Install);
+            TryInstallPeripheral("舱内雾气遮罩","cabin fog",R4CabinFog.Install);
+            TryInstallPeripheral("舱内安全屋装修","cabin customization",R4CargoSafehouse.Install);
+            TryInstallPeripheral("穿云信号弹与配方","signal flare & recipe",h=>{
+                InstallSignalFlare(h);
+                R14Catalog.InstallSignalAndNames(h);
+            });
+            TryInstallPeripheral("SCPlus 家具兼容","SCPlus cargo sync",InstallScCargo);
+            TryInstallPeripheral("环境危险与野兽防护","hazard & wildlife shield",InstallHazardShield);
+
             ready=true;
-            LoggerInstance.Msg("Ready. Survival airship signal flare enabled.");
-        } catch(Exception ex){HarmonyInstance.UnpatchSelf();LoggerInstance.Error(ex);}
+            LoggerInstance.Msg(degradedSubsystems.Count==0
+                ? "Ready. Survival airship signal flare enabled (1.1.4)."
+                : $"Ready with {degradedSubsystems.Count} paused peripheral subsystem(s) (1.1.4).");
+        } catch(Exception ex){EnterVaultReadOnlyMode(ex);}
     }
-    void Patch(Type type,string method,string? prefix,string? postfix)
-    {
-        var original=AccessTools.Method(type,method)??throw new MissingMethodException(type.FullName,method);
-        HarmonyInstance.Patch(original,prefix:prefix==null?null:new HarmonyMethod(typeof(Mod),prefix),postfix:postfix==null?null:new HarmonyMethod(typeof(Mod),postfix));
-    }
+    void Patch(Type type,string method,string? prefix,string? postfix)=>PatchCore(type,method,prefix,postfix);
     public override void OnLateInitializeMelon()
     {
+        overlaps=new(256);lookHits=new(64);
+        if(!ready || vaultReadOnlyMode)return;
         FindMapSettings();
         // Native arrays are allocated only after MelonLoader has initialized IL2CPP.
-        overlaps=new(256);lookHits=new(64);
         siInterior=Type.GetType("SeamlessInteriors.SeamlessInteriorsApi, SeamlessInteriors")?.GetMethod("GetPlayerInteriorId");
         var menu=Type.GetType("TldHacks.Menu, TldHacks");
         if(menu!=null){
             modMenuOpen=AccessTools.Field(menu,"Open");
             if(AccessTools.Method(menu,"OpenMenu") is MethodInfo openMenu)
-                HarmonyInstance.Patch(openMenu,prefix:new HarmonyMethod(typeof(Mod),nameof(BeforeTrainerMenu)));
+                try{HarmonyInstance.Patch(openMenu,prefix:new HarmonyMethod(typeof(Mod),nameof(BeforeTrainerMenu)));}
+                catch(Exception ex){MelonLogger.Warning($"[TTAirship] TldHacks 菜单联动已跳过：{ex.Message}");}
         }
         var jump=Type.GetType("TldHacks.JumpHelper, TldHacks");
-        if(jump!=null)Patch(jump,"Tick",nameof(AllowJumpHelper),null);
-        if(ready){TryRegisterSignal();R4CabinFog.Preload();R4RoomHighlights.Preload();R4EquipmentShader.Preload();}
+        if(jump!=null){
+            try{PatchCore(jump,"Tick",nameof(AllowJumpHelper),null);}
+            catch(Exception ex){MelonLogger.Warning($"[TTAirship] 跳跃插件联动已跳过：{ex.Message}");}
+        }
+        TryRegisterSignal();R4CabinFog.Preload();R4RoomHighlights.Preload();R4EquipmentShader.Preload();
     }
-    static bool AllowJumpHelper()=>faulted || !chartFocused&&!OnLadder&&!controls.Seated&&clickFrame!=Time.frameCount;
+    static bool AllowJumpHelper()=>faulted || vaultReadOnlyMode || !chartFocused&&!OnLadder&&!controls.Seated&&clickFrame!=Time.frameCount;
     static bool WorldReady()=>!GameManager.IsMainMenuActive()&&!GameManager.IsStoryMode()&&GameManager.GetPlayerManagerComponent()!=null
         &&!InterfaceManager.IsPanelLoadingEnabledOrLoading()&&!SaveGameSystem.IsRestoreInProgress();
     static bool Paused()=>GameManager.m_IsPaused||Time.timeScale<=0||!InputManager.GetApplicationHasFocus()||uConsole.m_On
@@ -216,8 +251,14 @@ public sealed partial class Mod:MelonMod
         R4CabinSnow.RetryDetachedViews();
         try {
             RefreshLanguage();
-            if(GameManager.IsMainMenuActive()){if(ship!=null||standbyHull!=null||loaded||faulted)Reset();return;}
+            if(GameManager.IsMainMenuActive()){
+                ResetVaultSessionState();
+                if(ship!=null||standbyHull!=null||loaded||faulted)Reset();
+                return;
+            }
+            if(vaultReadOnlyMode){TickVaultReadOnlyMode();return;}
             if(faulted)return;
+            TickDegradedNotice();
             R4NativeTravel.Tick();
             if(!WorldReady()){CloseChartFocus(true);cockpit.Release();instrumentFocus.Leave();orbitClearance.CancelRotation();cabinEnvironment?.Leave();(signalDescent?.Hull.Sound??audio)?.SetPaused(true);return;}
             if(!loaded){
@@ -240,7 +281,11 @@ public sealed partial class Mod:MelonMod
             UpdateChartDismiss();
             if(GameManager.GetPlayerManagerComponent().PlayerIsDead()){
                 cockpit.Release(); audio?.SetPaused(true);
-                if(aboard)ReleasePlayer();
+                if(aboard){
+                    plant.StopForSignalLanding();
+                    actualVertical=actualAirspeed=actualTurn=0f;
+                    ReleasePlayer();
+                }
                 else cabinEnvironment?.Leave();
                 return;
             }
@@ -249,7 +294,12 @@ public sealed partial class Mod:MelonMod
             CheckAirway(ship.Root.transform.position);
             if(voyage.Passage!=null)return;
             bool blocked=HandlePilotMap() || Paused() || boiler?.Busy==true;
-            if(blocked){CloseChartFocus(PilotMapOpen() || InterfaceManager.IsOverlayActiveImmediate() || uConsole.m_On || modMenuOpen?.GetValue(null) is true);instrumentFocus.Leave();orbitClearance.CancelRotation();cockpit.Release();}
+            bool forcedNative=NativeForcedInterruptActive();
+            if(blocked || forcedNative){
+                if(forcedNative)ReleaseForNativeInterrupt();
+                else CloseChartFocus(PilotMapOpen() || InterfaceManager.IsOverlayActiveImmediate() || uConsole.m_On || modMenuOpen?.GetValue(null) is true);
+                instrumentFocus.Leave();orbitClearance.CancelRotation();cockpit.Release();
+            }
             else ReadCockpit();
             TickSystems();
             if((doorOpen||ladderDown||aboard) && !OnLadder && !controls.Seated && !blocked)CheckBoardingThreshold();
@@ -277,7 +327,7 @@ public sealed partial class Mod:MelonMod
     }
     static bool BeforeMotor(vp_FPSController __instance)
     {
-        if(!ready||faulted||ship==null||motor==null||__instance.Pointer!=motor.Pointer||scene!=GameManager.m_ActiveScene)return true;
+        if(!ready||faulted||vaultReadOnlyMode||ship==null||motor==null||__instance.Pointer!=motor.Pointer||scene!=GameManager.m_ActiveScene)return true;
         if(voyage.Passage!=null)return !issuedTravel || !aboard || !WorldReady();
         // Solve native walking against a stationary deck first. Transport the deck and
         // rider together afterwards, before LateUpdate/rendering, exactly once per frame.
@@ -289,7 +339,7 @@ public sealed partial class Mod:MelonMod
     }
     static void AfterMotor(vp_FPSController __instance)
     {
-        if(!ready||faulted||ship==null||motor==null||__instance.Pointer!=motor.Pointer||voyage.Passage!=null||scene!=GameManager.m_ActiveScene)return;
+        if(!ready||faulted||vaultReadOnlyMode||ship==null||motor==null||__instance.Pointer!=motor.Pointer||voyage.Passage!=null||scene!=GameManager.m_ActiveScene)return;
         try {
             double nativeMs=Elapsed(motorStarted);
             // PhysX velocity can include correction after an externally moved contact.
@@ -320,12 +370,12 @@ public sealed partial class Mod:MelonMod
     static void ResetTiming(){diagnosticFrames=queryCount=0;flightMilliseconds=motorMilliseconds=maxFlightMilliseconds=frameMilliseconds=0;}
     static bool BeforeJump(ref bool __result)
     {
-        if(faulted || !chartFocused&&!controls.Seated&&!OnLadder&&clickFrame!=Time.frameCount)return true;
+        if(faulted || vaultReadOnlyMode || !chartFocused&&!controls.Seated&&!OnLadder&&clickFrame!=Time.frameCount)return true;
         __result=false;return false;
     }
     public override void OnLateUpdate()
     {
-        if(!ready||faulted||ship==null||signalDescent!=null||voyage.Passage!=null||scene!=GameManager.m_ActiveScene)return;
+        if(!ready||faulted||vaultReadOnlyMode||ship==null||signalDescent!=null||voyage.Passage!=null||scene!=GameManager.m_ActiveScene)return;
         bool worldReady,moving,playerAlive;
         long motionStart=0;
         try{
@@ -399,12 +449,12 @@ public sealed partial class Mod:MelonMod
     }
     static void AfterCamera(vp_FPSCamera __instance)
     {
-        if(!ready||faulted||ship==null||!controls.Seated||__instance!=fps||scene!=GameManager.m_ActiveScene||voyage.Passage!=null)return;
+        if(!ready||faulted||vaultReadOnlyMode||ship==null||!controls.Seated||__instance!=fps||scene!=GameManager.m_ActiveScene||voyage.Passage!=null)return;
         if(pilotViewDisplay.Ready)try{if(PilotHasView())UpdateCamera();}catch(Exception error){pilotViewDisplay.Failed(error);}
     }
     static void FilterAction(ref bool __result)
     {
-        if(!LiveHull()||Paused()||boiler?.Busy==true)return;
+        if(!LiveHull()||NativeForcedInterruptActive()||Paused()||boiler?.Busy==true)return;
         if(ChartOwnsClick()||OnLadder||controls.Seated||cockpit.CapturingMouse||clickFrame==Time.frameCount){__result=false;return;}
         if(Input.GetMouseButton(0)||Input.GetMouseButton(1)){
             Aim();
@@ -679,11 +729,12 @@ public sealed partial class Mod:MelonMod
     static void LoadedGame(bool __result,int __state)
     {
         if(!__result)return;
+        ResetVaultSessionState();
         string placed=__state!=nativePlacementSerial?nativePlacedRegion:"";
         Reset();nativePlacedRegion=placed;loadingExistingSlot=true;
     }
-    static void DisposeShip(){ResetSignalScene();ClearCargo();ReleasePlayer();controls.Stop();StopSystems();ship?.Dispose();ship=null;tickFrame=-1;sampleWalk=false;ResetTiming();}
-    static void Reset(){DisposeShip();ReleaseStandbyHull();ResetVoyage();loaded=false;faulted=false;scene="";}
+    static void DisposeShip(){ResetSignalScene();ResetHazardShieldState();ClearCargo();ReleasePlayer();controls.Stop();StopSystems();ship?.Dispose();ship=null;tickFrame=-1;sampleWalk=false;ResetTiming();}
+    static void Reset(){ResetHazardShieldState();DisposeShip();ReleaseStandbyHull();ResetVoyage();loaded=false;faulted=false;scene="";}
     static void Fail(Exception ex)
     {
         if(faulted)return;
@@ -731,7 +782,7 @@ public sealed partial class Mod:MelonMod
             R4EquipmentShader.ReleaseShared();
             ReleaseMapLocation();
             R4CabinSnow.RetryDetachedViews(true);
-            HarmonyInstance.UnpatchSelf();
+            UnpatchAllOwned();
         }
     }
     public override void OnGUI()

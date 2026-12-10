@@ -1,10 +1,12 @@
 extern alias Il2Cpp;
 using System.Collections;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Il2Cpp;
 using Il2CppTLD.Gameplay;
 using Il2CppTLD.PDID;
 using Il2CppTLD.Placement;
+using MelonLoader;
 using UnityEngine;
 using UnityEngine.AddressableAssets;
 using NativeGearList = Il2Cpp::Il2CppSystem.Collections.Generic.List<Il2Cpp.GearItem>;
@@ -211,30 +213,10 @@ internal sealed partial class R4CargoPayload
                 return created;
             }
             switch(key.Kind){
-                case "gear":
-                    var gear=GearData(pos,rot,socket);
-                    var instance=string.IsNullOrEmpty(Address)
-                        ?R4GearCompat.InstantiateAndDeserialize(key.Name,gear)
-                        :R4GearCompat.InstantiateAndDeserialize(new AssetReference(Address),gear);
-                    created=instance?.gameObject;
-                    break;
-                case "placeable":
-                    var furniture=Utils.DeserializeObject<PlaceableSaveData>(Body);
-                    furniture.m_Position=pos;furniture.m_Rotation=rot;
-                    // Unity scene furniture can have the decoration's address on a different component.
-                    if(furniture.m_Addressable==null || string.IsNullOrEmpty(furniture.m_Addressable.AssetGUID)){
-                        if(ScPlus!=null){created=ScPlus.Create(pos,rot);ApplyFurniture(created,key,furniture);}
-                        else {created=Instantiate(Address,pos,rot);ApplyFurniture(created,key,furniture);}
-                    } else created=Placeable.FindOrCreateAndDeserialize(key.Id,furniture)?.gameObject;
-                    break;
-                case "decoration-box":
-                    var box=Utils.DeserializeObject<CustomSpawnedItemSaveData>(Body);
-                    box.m_Position=pos;box.m_Rotation=rot;
-                    var custom=CustomSpawnedItemManager.SpawnBigItem(box.m_Address);
-                    created=custom?.gameObject;
-                    if(created!=null){box.m_Guid=key.Id;custom!.Deserialize(box);}
-                    break;
-                case "decoration": created=ScPlus!=null?ScPlus.Create(pos,rot):Instantiate(Address,pos,rot);break;
+                case "gear": created=RestoreGearObject(key,pos,rot,socket);break;
+                case "placeable": created=RestorePlaceableObject(key,pos,rot);break;
+                case "decoration-box": created=RestoreDecorationBoxObject(key,pos,rot);break;
+                case "decoration": created=RestoreDecorationObject(pos,rot);break;
                 default: throw new InvalidDataException("未知艇载物资类型 "+key.Kind);
             }
             if(created==null)throw new InvalidDataException("找不到艇载物资原型 "+key.Name);
@@ -245,6 +227,45 @@ internal sealed partial class R4CargoPayload
             throw;
         }
     }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    GameObject? RestoreGearObject(R4CargoKey key,Vector3 pos,Quaternion rot,GearPlacePoint? socket)
+    {
+        var gear=GearData(pos,rot,socket);
+        var instance=string.IsNullOrEmpty(Address)
+            ?R4GearCompat.InstantiateAndDeserialize(key.Name,gear)
+            :R4GearCompat.InstantiateAndDeserialize(new AssetReference(Address),gear);
+        return instance?.gameObject;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    GameObject? RestorePlaceableObject(R4CargoKey key,Vector3 pos,Quaternion rot)
+    {
+        var furniture=Utils.DeserializeObject<PlaceableSaveData>(Body);
+        furniture.m_Position=pos;furniture.m_Rotation=rot;
+        // Unity scene furniture can have the decoration's address on a different component.
+        if(furniture.m_Addressable==null || string.IsNullOrEmpty(furniture.m_Addressable.AssetGUID)){
+            var go=ScPlus!=null?ScPlus.Create(pos,rot):Instantiate(Address,pos,rot);
+            ApplyFurniture(go,key,furniture);
+            return go;
+        }
+        return R4GearCompat.FindOrCreatePlaceable(key.Id,furniture)?.gameObject;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    GameObject? RestoreDecorationBoxObject(R4CargoKey key,Vector3 pos,Quaternion rot)
+    {
+        var box=Utils.DeserializeObject<CustomSpawnedItemSaveData>(Body);
+        box.m_Position=pos;box.m_Rotation=rot;
+        var custom=CustomSpawnedItemManager.SpawnBigItem(box.m_Address);
+        var go=custom?.gameObject;
+        if(go!=null){box.m_Guid=key.Id;custom!.Deserialize(box);}
+        return go;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    GameObject RestoreDecorationObject(Vector3 pos,Quaternion rot)
+        =>ScPlus!=null?ScPlus.Create(pos,rot):Instantiate(Address,pos,rot);
 
     static void DiscardCreated(GameObject root)
     {
@@ -261,7 +282,7 @@ internal sealed partial class R4CargoPayload
     {
         var p=go.GetComponent<Placeable>()??throw new InvalidDataException("家具预制件缺少 Placeable "+key.Name);
         if(!string.IsNullOrEmpty(p.m_Guid)&&p.m_Guid!=key.Id)PlaceableManager.Remove(p);
-        p.m_Invalidated=false;p.Deserialize(key.Id,data);
+        p.m_Invalidated=false;R4GearCompat.DeserializePlaceable(p,key.Id,data);
         if(PlaceableManager.GetPlacementState(p)==PlacementState.Unregistered)PlaceableManager.Add(p);
         PlaceableManager.SetActive(p,data.m_ActiveSelf);
     }
@@ -269,16 +290,29 @@ internal sealed partial class R4CargoPayload
     internal void ApplyToExisting(GameObject root,R4CargoKey key,Vector3 pos,Quaternion rot,GearPlacePoint? socket=null)
     {
         switch(key.Kind){
-            case "gear":
-                root.GetComponent<GearItem>().Deserialize(GearData(pos,rot,socket),false);break;
-            case "placeable":
-                var furniture=Utils.DeserializeObject<PlaceableSaveData>(Body);
-                furniture.m_Position=pos;furniture.m_Rotation=rot;ApplyFurniture(root,key,furniture);break;
-            case "decoration-box":
-                var box=Utils.DeserializeObject<CustomSpawnedItemSaveData>(Body);
-                box.m_Position=pos;box.m_Rotation=rot;root.GetComponent<DropppedDecorationStorageCustomSpawnedItem>().Deserialize(box);break;
+            case "gear": ApplyExistingGear(root,pos,rot,socket);break;
+            case "placeable": ApplyExistingPlaceable(root,key,pos,rot);break;
+            case "decoration-box": ApplyExistingDecorationBox(root,pos,rot);break;
         }
         Finish(root,key,pos,rot);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    void ApplyExistingGear(GameObject root,Vector3 pos,Quaternion rot,GearPlacePoint? socket)
+        =>R4GearCompat.DeserializeGear(root.GetComponent<GearItem>(),GearData(pos,rot,socket),false);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    void ApplyExistingPlaceable(GameObject root,R4CargoKey key,Vector3 pos,Quaternion rot)
+    {
+        var furniture=Utils.DeserializeObject<PlaceableSaveData>(Body);
+        furniture.m_Position=pos;furniture.m_Rotation=rot;ApplyFurniture(root,key,furniture);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    void ApplyExistingDecorationBox(GameObject root,Vector3 pos,Quaternion rot)
+    {
+        var box=Utils.DeserializeObject<CustomSpawnedItemSaveData>(Body);
+        box.m_Position=pos;box.m_Rotation=rot;root.GetComponent<DropppedDecorationStorageCustomSpawnedItem>().Deserialize(box);
     }
     void Finish(GameObject root,R4CargoKey key,Vector3 pos,Quaternion rot)
     {
@@ -321,39 +355,110 @@ internal sealed partial class R4CargoPayload
         return root;
     }
 
+    static readonly HashSet<string> cosmeticPartWarnings=new(StringComparer.Ordinal);
+    internal static Action<string> DiagnosticWarning=msg=>MelonLogger.Warning(msg);
+    internal static bool IsCosmeticPart(string kind)=>kind is "photo" or "open" or "smash" or "broken";
+    internal static void ReportCosmeticPartSkip(string objectName,string kind,Exception ex)
+    {
+        string token=kind+"/"+ex.GetType().FullName+"/"+ex.Message;
+        if(cosmeticPartWarnings.Add(token))
+            DiagnosticWarning($"飞艇部件外观状态恢复已跳过（不影响主体家具与容器物资）：{objectName} [{kind}] — {ex.GetType().Name}: {ex.Message}");
+    }
+    internal static void RunPartWithIsolation(string kind,string objectName,Action action)
+    {
+        if(IsCosmeticPart(kind)){
+            try{action();}
+            catch(Exception ex){ReportCosmeticPartSkip(objectName,kind,ex);}
+            return;
+        }
+        action();
+    }
+
     static void RestorePart(Part part,GameObject go)
     {
         var pose=go.transform;Vector3 pos=pose.position;Quaternion rot=pose.rotation;
         switch(part.Kind){
-            case "container":
-                RestoreContainer(go.GetComponent<Container>(),part,pos,rot);break;
-            case "slot":
-                RestoreSlot(go.GetComponent<GearPlacePoint>(),part.Attached);break;
-            case "cooking":
-                RestoreCooking(go.GetComponent<CookingPotItem>(),part.Attached);break;
-            case "cure":
-                var curing=go.GetComponent<CuringStorage>();
-                var salt=Utils.DeserializeObject<CuringStorageState>(part.Data);
-                if(!string.IsNullOrEmpty(curing.m_State?.m_GUID))salt.m_GUID=curing.m_State.m_GUID;
-                curing.DeserializeCuringStorage(salt);break;
-            case "photo":
-                var frame=go.GetComponent<FramedPhoto>();
-                var photo=Utils.DeserializeObject<FramedPhotoState>(part.Data);
-                if(!string.IsNullOrEmpty(frame.m_State?.m_GUID))photo.m_GUID=frame.m_State.m_GUID;
-                frame.Deserialize(photo);break;
-            case "open": go.GetComponent<OpenClose>().Deserialize(part.Data);break;
-            case "lock": go.GetComponent<Lock>().Deserialize(part.Data);break;
-            case "fire": go.GetComponent<Fire>().Deserialize(part.Data);break;
-            case "water": go.GetComponent<WaterSource>().Deserialize(part.Data);break;
-            case "breakdown":
-                var bd=go.GetComponent<BreakDown>();bd.Deserialize(part.Data);bd.m_PostLoadBreakdown=false;break;
-            case "smash": go.GetComponent<SmashableItem>().Deserialize(part.Data);break;
-            case "harvest": go.GetComponent<Harvestable>().Deserialize(part.Data);break;
-            case "broken": go.GetComponent<BrokenDecorationInteraction>().UpdateState(Enum.Parse<BrokenDecorationState>(part.Data));break;
+            case "container": RestoreContainerPart(part,go,pos,rot);break;
+            case "slot": RestoreSlotPart(part,go);break;
+            case "cooking": RestoreCookingPart(part,go);break;
+            case "cure": RestoreCurePart(part,go);break;
+            case "photo": RunPartWithIsolation(part.Kind,go.name,()=>RestorePhotoPart(part,go));break;
+            case "open": RunPartWithIsolation(part.Kind,go.name,()=>RestoreOpenPart(part,go));break;
+            case "lock": RestoreLockPart(part,go);break;
+            case "fire": RestoreFirePart(part,go);break;
+            case "water": RestoreWaterPart(part,go);break;
+            case "breakdown": RestoreBreakdownPart(part,go);break;
+            case "smash": RunPartWithIsolation(part.Kind,go.name,()=>RestoreSmashPart(part,go));break;
+            case "harvest": RestoreHarvestPart(part,go);break;
+            case "broken": RunPartWithIsolation(part.Kind,go.name,()=>RestoreBrokenPart(part,go));break;
             default:throw new InvalidDataException("未知家具状态 "+part.Kind);
         }
         pose.SetPositionAndRotation(pos,rot);
     }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void RestoreContainerPart(Part part,GameObject go,Vector3 pos,Quaternion rot)
+        =>RestoreContainer(go.GetComponent<Container>(),part,pos,rot);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void RestoreSlotPart(Part part,GameObject go)
+        =>RestoreSlot(go.GetComponent<GearPlacePoint>(),part.Attached);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void RestoreCookingPart(Part part,GameObject go)
+        =>RestoreCooking(go.GetComponent<CookingPotItem>(),part.Attached);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void RestoreCurePart(Part part,GameObject go)
+    {
+        var curing=go.GetComponent<CuringStorage>();
+        var salt=Utils.DeserializeObject<CuringStorageState>(part.Data);
+        if(!string.IsNullOrEmpty(curing.m_State?.m_GUID))salt.m_GUID=curing.m_State.m_GUID;
+        curing.DeserializeCuringStorage(salt);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void RestorePhotoPart(Part part,GameObject go)
+    {
+        var frame=go.GetComponent<FramedPhoto>();
+        var photo=Utils.DeserializeObject<FramedPhotoState>(part.Data);
+        if(!string.IsNullOrEmpty(frame.m_State?.m_GUID))photo.m_GUID=frame.m_State.m_GUID;
+        frame.Deserialize(photo);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void RestoreOpenPart(Part part,GameObject go)
+        =>go.GetComponent<OpenClose>().Deserialize(part.Data);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void RestoreLockPart(Part part,GameObject go)
+        =>go.GetComponent<Lock>().Deserialize(part.Data);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void RestoreFirePart(Part part,GameObject go)
+        =>go.GetComponent<Fire>().Deserialize(part.Data);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void RestoreWaterPart(Part part,GameObject go)
+        =>go.GetComponent<WaterSource>().Deserialize(part.Data);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void RestoreBreakdownPart(Part part,GameObject go)
+    {
+        var bd=go.GetComponent<BreakDown>();bd.Deserialize(part.Data);bd.m_PostLoadBreakdown=false;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void RestoreSmashPart(Part part,GameObject go)
+        =>go.GetComponent<SmashableItem>().Deserialize(part.Data);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void RestoreHarvestPart(Part part,GameObject go)
+        =>go.GetComponent<Harvestable>().Deserialize(part.Data);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void RestoreBrokenPart(Part part,GameObject go)
+        =>go.GetComponent<BrokenDecorationInteraction>().UpdateState(Enum.Parse<BrokenDecorationState>(part.Data));
 
     static void RestoreSlot(GearPlacePoint point,PackedDecoration? row)
     {

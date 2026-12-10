@@ -64,7 +64,7 @@ internal sealed partial class R4CargoPayload
                 }else bin.DestroyDecoration(decoration);
             }
             bin.DestroyAllGear();
-            bin.Deserialize(Required(Utils.SerializeObject(data),bin.name),new NativeGearList());
+            R4GearCompat.DeserializeContainer(bin,Required(Utils.SerializeObject(data),bin.name),new NativeGearList());
         }finally{
             foreach(var child in previous.Values)if(child!=null && !StillIn(bin,child))
                 bin.AddDecorationItem(child.GetComponent<DecorationItem>());

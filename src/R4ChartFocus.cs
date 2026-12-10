@@ -113,10 +113,10 @@ public sealed partial class Mod
 
     static bool ChartOwnsClick()=>chartFocused || UpdateChartDismiss();
 
-    void InstallChartExit()
+    void InstallChartExit(HarmonyLib.Harmony harmony)
     {
-        Patch(typeof(InputManager),"GetEscapePressed",null,nameof(FilterChartEscape));
-        Patch(typeof(InputManager),"GetPauseMenuTogglePressed",null,nameof(FilterChartEscape));
+        PatchOn(harmony,typeof(InputManager),"GetEscapePressed",null,nameof(FilterChartEscape));
+        PatchOn(harmony,typeof(InputManager),"GetPauseMenuTogglePressed",null,nameof(FilterChartEscape));
     }
 
     static void FilterChartEscape(ref bool __result)

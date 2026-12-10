@@ -23,22 +23,29 @@ public sealed partial class Mod
     static float nextGateRetry;
     static string deferredReason="";
 
-    void InstallVoyages()
+    void InstallVaultGuard()
     {
-        var save=AccessTools.Method(typeof(SaveGameSystem),"SaveSceneData");
+        var save=R4GearCompat.ResolveHarmonyTarget(typeof(SaveGameSystem),"SaveSceneData");
         HarmonyInstance.Patch(save,prefix:new HarmonyMethod(typeof(Mod),nameof(BeforeVoyageSave)){priority=HarmonyLib.Priority.First},
             finalizer:new HarmonyMethod(typeof(Mod),nameof(EndVoyageSave)){priority=HarmonyLib.Priority.Last});
-        Patch(typeof(Panel_Loading),nameof(Panel_Loading.Enable),nameof(BeforeLoadingScreenCloses),null);
-        Patch(typeof(SaveGameSystem),nameof(SaveGameSystem.RestoreGlobalDataPostSceneRestore),null,nameof(RestoreParkedShipDuringLoad));
-        Patch(typeof(PlayerManager),"TeleportPlayerAfterSceneLoad",nameof(BeforeNativePlayerPlacement),nameof(NativePlayerPlaced));
-        Patch(typeof(PlayerManager),"StickPlayerToGround",nameof(RememberLateRider),nameof(AfterNativeGround));
-        Patch(typeof(PlayerManager),"StickPlayerToGroundAfterLoad",nameof(RememberLateRider),nameof(AfterNativeGround));
-        Patch(typeof(LoadScene),"OnTriggerEnter",nameof(AllowGroundGate),null);
-        Patch(typeof(LoadingZone),"OnTriggerEnter",nameof(AllowGroundGate),null);
-        Patch(typeof(LoadingZone),"OnTriggerStay",nameof(AllowGroundGate),null);
+        foreach(var sig in new[]{new[]{typeof(string),typeof(int)},new[]{typeof(SaveSlotInfo)}})
+            HarmonyInstance.Patch(R4GearCompat.ResolveHarmonyTarget(typeof(GameManager),"LoadSaveGameSlot",sig),
+                prefix:new HarmonyMethod(typeof(Mod),nameof(CapturePlacementMarker)),postfix:new HarmonyMethod(typeof(Mod),nameof(LoadedGame)));
     }
 
-    static bool AllowGroundGate(Collider __0)=>!ready || faulted || !aboard || !IsPlayer(__0) || !RidingHull();
+    void InstallVoyagesCore()
+    {
+        PatchCore(typeof(Panel_Loading),nameof(Panel_Loading.Enable),nameof(BeforeLoadingScreenCloses),null);
+        PatchCore(typeof(SaveGameSystem),nameof(SaveGameSystem.RestoreGlobalDataPostSceneRestore),null,nameof(RestoreParkedShipDuringLoad));
+        PatchCore(typeof(PlayerManager),"TeleportPlayerAfterSceneLoad",nameof(BeforeNativePlayerPlacement),nameof(NativePlayerPlaced));
+        PatchCore(typeof(PlayerManager),"StickPlayerToGround",nameof(RememberLateRider),nameof(AfterNativeGround));
+        PatchCore(typeof(PlayerManager),"StickPlayerToGroundAfterLoad",nameof(RememberLateRider),nameof(AfterNativeGround));
+        PatchCore(typeof(LoadScene),"OnTriggerEnter",nameof(AllowGroundGate),null);
+        PatchCore(typeof(LoadingZone),"OnTriggerEnter",nameof(AllowGroundGate),null);
+        PatchCore(typeof(LoadingZone),"OnTriggerStay",nameof(AllowGroundGate),null);
+    }
+
+    static bool AllowGroundGate(Collider __0)=>!ready || faulted || vaultReadOnlyMode || !aboard || !IsPlayer(__0) || !RidingHull();
 
     static bool RidingHull()
     {
@@ -55,7 +62,7 @@ public sealed partial class Mod
     }
     static void RestoreParkedShipDuringLoad()
     {
-        if(!loadingExistingSlot || scene.Length!=0 || !ready || faulted || GameManager.IsMainMenuActive() || GameManager.IsStoryMode())return;
+        if(!loadingExistingSlot || scene.Length!=0 || !ready || faulted || vaultReadOnlyMode || GameManager.IsMainMenuActive() || GameManager.IsStoryMode())return;
         string region=GameManager.m_ActiveScene;
         if(string.IsNullOrEmpty(region))return;
         try{
@@ -98,7 +105,7 @@ public sealed partial class Mod
     static void CapturePlacementMarker(out int __state)
     {
         __state=nativePlacementSerial;
-        if(!SignalFlare.Registered)TryRegisterSignal();
+        if(!vaultReadOnlyMode && !SignalFlare.Registered)TryRegisterSignal();
     }
     static bool LiveHull()=>ready && !faulted && ship?.Root!=null && signalDescent==null && scene==GameManager.m_ActiveScene && voyage.Passage==null;
     static string RegionName(string region)
@@ -120,7 +127,12 @@ public sealed partial class Mod
     static void BeforeVoyageSave(SlotData __0,out bool __state)
     {
         __state=cargoSaveAuthoritative;cargoSaveAuthoritative=false;
-        if(!ready || !loaded || voyageSlot!=SaveGameSystem.GetCurrentSaveName())return;
+        if(!ready)return;
+        if(vaultReadOnlyMode){
+            HandleVaultReadOnlySave(__0);
+            return;
+        }
+        if(!loaded || voyageSlot!=SaveGameSystem.GetCurrentSaveName())return;
         try{
             bool atDeparture=issuedTravel && voyage.Passage!=null && GameManager.m_ActiveScene==voyage.Region;
             bool fadingAtSource=atDeparture && !departureSealed;
@@ -143,10 +155,20 @@ public sealed partial class Mod
             R4VoyageStore.Write(voyageSlot,__0,JsonSerializer.Serialize(record));
             SetSavedCargoMask(voyage.ParkedIn(scene));
             cargoSaveAuthoritative=true;
+            PrepareSaveMaskSentinel();
         }catch(Exception ex){MelonLogger.Error(ex);Notice(L10n.Pick("飞艇本次保存失败。货物仍由游戏保存，请查看日志。","The airship could not be saved. The game still handles cargo saving. See the log for details."));}
     }
 
-    static void EndVoyageSave(bool __state)=>cargoSaveAuthoritative=__state;
+    static Exception? EndVoyageSave(Exception? __exception,bool __state)
+    {
+        try{
+            if(__exception==null && cargoSaveAuthoritative && !vaultReadOnlyMode)VerifySaveMaskSentinel();
+        }finally{
+            cargoSaveAuthoritative=__state;
+            ResetSaveMaskSentinel();
+        }
+        return __exception;
+    }
 
     static void ResetVoyage()
     {
@@ -336,7 +358,7 @@ public sealed partial class Mod
            pm.m_DoTeleportAfterSceneLoad || pm.m_TeleportPending || pm.m_StickPlayerToGroundDelay>=0){
             stablePlacementFrames=0;return false;
         }
-        return nativePlacedRegion==scene || (!Paused() && ++stablePlacementFrames>8);
+        return (scene.Length>0 && nativePlacedRegion==scene) || (!Paused() && ++stablePlacementFrames>8);
     }
 
     static void RestorePilotView(R4Passage p)

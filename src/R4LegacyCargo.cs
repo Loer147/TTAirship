@@ -133,7 +133,7 @@ internal sealed class R4LegacyCargo
                 created=R14Furnishing.Create(key.InteriorId,pos,rot,false);
                 if(originalGear!=null){
                     var data=Utils.DeserializeObject<GearItemSaveDataProxy>(originalGear);
-                    data.m_Position=pos;data.m_Rotation=rot;created.GetComponent<GearItem>().Deserialize(data,false);
+                    data.m_Position=pos;data.m_Rotation=rot;R4GearCompat.DeserializeGear(created.GetComponent<GearItem>(),data,false);
                 }
             }else if(originalGear!=null){
                 var state=Utils.DeserializeObject<GearItemSaveDataProxy>(originalGear);
@@ -172,7 +172,7 @@ internal sealed class R4LegacyCargo
                     var data=place?.m_Serialized??furniture.Serialize();
                     data.m_Position=pos;data.m_Rotation=rot;data.m_ActiveSelf=true;
                     if(furniture.m_Guid!=id)PlaceableManager.Remove(furniture);
-                    furniture.Deserialize(id,data);
+                    R4GearCompat.DeserializePlaceable(furniture,id,data);
                     if(PlaceableManager.GetPlacementState(furniture)==PlacementState.Unregistered)PlaceableManager.Add(furniture);
                     PlaceableManager.SetActive(furniture,true);break;
                 case "decoration-box":created.GetComponent<CustomSpawnedItem>().Guid=id;break;
@@ -257,7 +257,7 @@ internal sealed class R4LegacyCargo
                 var data=Utils.DeserializeObject<ContainerSaveDataProxy>(record.m_SearializedContainer);
                 data.m_Position=bin.transform.position;data.m_Rotation=bin.transform.rotation;
                 data.m_NotPopulated=false;data.m_RolledSpawnChanceProxy=true;
-                bin.Deserialize(Utils.SerializeObject(data),new());
+                R4GearCompat.DeserializeContainer(bin,Utils.SerializeObject(data),new());
             }
         }
     }

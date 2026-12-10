@@ -1,4 +1,4 @@
-TTAirship 1.1.3 for The Long Dark
+TTAirship 1.1.4 for The Long Dark
 
 The airship is a mobile base for Survival Mode. It comes with a workbench, a cooking stove and room for your supplies. Press Y inside the cabin to rearrange the furniture.
 
@@ -9,8 +9,8 @@ With the game closed, open the ZIP and drag its Mods folder into your TheLongDar
 This version supports the Windows 64-bit Steam release of The Long Dark 2.58–2.61 with MelonLoader 0.7.3. If this is your first mod, extract the Windows x64 MelonLoader archive into the same game folder first. If prompted, install the x64 .NET 6 Desktop Runtime and Microsoft Visual C++ Redistributable. Flights to DLC regions require the corresponding DLC.
 https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3
 
-To use the settings menu, put ModSettings.dll from ModSettings 2.2.5 in the game's Mods folder. Open Options > Mod Settings and select TTAirship. By default, the airship uses Chinese when the game is set to Chinese and English for other game languages. You can also choose either language manually.
-https://github.com/DigitalzombieTLD/ModSettings/releases/tag/v2.2.5
+To use the settings menu, put ModSettings.dll from ModSettings 2.2.6 (or 2.2.5 on game versions 2.58–2.60) in the game's Mods folder. Open Options > Mod Settings and select TTAirship. By default, the airship uses Chinese when the game is set to Chinese and English for other game languages. You can also choose either language manually.
+https://github.com/DigitalzombieTLD/ModSettings/releases/latest
 
 Woodworking Tools, the Heavy Hammer, the Hacksaw and the Prybar each have their own switch. All four start disabled. Before you summon your first ship, enable any tools you want placed aboard and confirm your settings. One set of Quality Tools for equipment repairs is always aboard a new ship. Containers still use the game's normal random loot tables. A ship you have already summoned keeps its cargo.
 
@@ -49,4 +49,4 @@ Ease thrust back to zero before you reach your landing site. Pulling the levers 
 
 Move the gas lever right to compress the gas and descend. Near the ground, return it to balance and watch your descent rate. A hard landing or a collision with a tree or rock can damage the machinery.
 
-Click the square inspection hatch low on the side of the boiler to repair mechanical integrity. Below 40%, available power falls with wear. Below 20%, the boiler stops producing steam. Repair to 20% to restart it or to 40% to restore full power. To repair the brakes, open the washroom door and use the hatch on the wall directly ahead. Click the hatch to open the repair window. Confirm to spend one piece of scrap metal and restore up to 20 percentage points. Cancelling keeps your scrap metal.
+Click the square inspection hatch low on the side of the boiler to repair mechanical integrity. Below 40% (the yellow range on the integrity gauge), available power falls with wear. Below 20% (the red range), the boiler stops producing steam. Repair to 20% to restart it or to 40% to restore full power. To repair the brakes, open the washroom door and use the hatch on the wall directly ahead. Click the hatch to open the repair window. Confirm to spend one piece of scrap metal and restore up to 20 percentage points. Cancelling keeps your scrap metal.

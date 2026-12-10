@@ -22,27 +22,27 @@ public sealed partial class Mod
     const int MaxSignalIssueFailures=4;
     static int signalIssueFailures;
 
-    void InstallSignalFlare()
+    void InstallSignalFlare(HarmonyLib.Harmony harmony)
     {
-        Patch(typeof(Panel_Loading),"OnDisable",nameof(WarmSignalAtLoad),null);
-        Patch(typeof(GearItemData),"get_DisplayName",nameof(SignalName),null);
-        Patch(typeof(GearItemData),"get_Description",nameof(SignalDescription),null);
-        Patch(typeof(GearItem),"get_DisplayName",nameof(SignalGearName),null);
-        Patch(typeof(GearItem),"get_Description",nameof(SignalGearDescription),null);
-        Patch(typeof(ItemDescriptionPage),nameof(ItemDescriptionPage.UpdateGearItemDescription),null,nameof(ShowSignalDescription));
-        Patch(typeof(ItemDescriptionPage),nameof(ItemDescriptionPage.UpdateDecorationItemDescription),nameof(ForgetSignalDescription),null);
-        Patch(typeof(Utils),nameof(Utils.GetInventoryIconTextureFromPrefabName),nameof(SignalIconPrefabName),null);
-        Patch(typeof(Panel_ActionsRadial),nameof(Panel_ActionsRadial.GetGearItemsForRadial),nameof(IncludeSignalInLightWheel),null);
+        PatchOn(harmony,typeof(Panel_Loading),"OnDisable",nameof(WarmSignalAtLoad),null);
+        PatchOn(harmony,typeof(GearItemData),"get_DisplayName",nameof(SignalName),null);
+        PatchOn(harmony,typeof(GearItemData),"get_Description",nameof(SignalDescription),null);
+        PatchOn(harmony,typeof(GearItem),"get_DisplayName",nameof(SignalGearName),null);
+        PatchOn(harmony,typeof(GearItem),"get_Description",nameof(SignalGearDescription),null);
+        PatchOn(harmony,typeof(ItemDescriptionPage),"UpdateGearItemDescription",null,nameof(ShowSignalDescription));
+        PatchOn(harmony,typeof(ItemDescriptionPage),"UpdateDecorationItemDescription",nameof(ForgetSignalDescription),null);
+        PatchOn(harmony,typeof(Utils),"GetInventoryIconTextureFromPrefabName",nameof(SignalIconPrefabName),null);
+        PatchOn(harmony,typeof(Panel_ActionsRadial),"GetGearItemsForRadial",nameof(IncludeSignalInLightWheel),null);
         var wakeGift=new HarmonyMethod(typeof(Mod),nameof(InventoryOpenedForSignal));
         foreach(var method in AccessTools.GetDeclaredMethods(typeof(Panel_Inventory))
             .Where(m=>m.Name==nameof(Panel_Inventory.Enable) && m.GetParameters().FirstOrDefault()?.ParameterType==typeof(bool)))
-            HarmonyInstance.Patch(method,postfix:wakeGift);
+            harmony.Patch(method,postfix:wakeGift);
         // The first-person path schedules animation callbacks. Its effects and completion
         // can run in different frames from the original interaction.
-        Patch(typeof(FlareItem),nameof(FlareItem.IgniteDelayed),nameof(BeforeSignalIgnite),null);
-        Patch(typeof(FlareItem),nameof(FlareItem.OnIgniteComplete),null,nameof(AfterSignalAnimation));
-        Patch(typeof(FlareItem),nameof(FlareItem.CancelIgnite),null,nameof(CancelSignal));
-        HarmonyInstance.Patch(AccessTools.Method(typeof(FlareItem),nameof(FlareItem.Ignite),new[]{typeof(string)}),
+        PatchOn(harmony,typeof(FlareItem),"IgniteDelayed",nameof(BeforeSignalIgnite),null);
+        PatchOn(harmony,typeof(FlareItem),"OnIgniteComplete",null,nameof(AfterSignalAnimation));
+        PatchOn(harmony,typeof(FlareItem),"CancelIgnite",null,nameof(CancelSignal));
+        harmony.Patch(R4GearCompat.ResolveHarmonyTarget(typeof(FlareItem),nameof(FlareItem.Ignite),new[]{typeof(string)}),
             prefix:new HarmonyMethod(typeof(Mod),nameof(BeforeSignalIgnite)),
             postfix:new HarmonyMethod(typeof(Mod),nameof(AfterSignalBurn)));
     }

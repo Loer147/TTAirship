@@ -21,10 +21,13 @@ internal static class R14Catalog
     static Transform? library;
     static BundledAssetProvider? provider;
     static readonly Dictionary<int,GameObject> models=new();
-    internal static void Install(HarmonyLib.Harmony harmony)
+    internal static void InstallCore(HarmonyLib.Harmony harmony)
     {
         harmony.Patch(AccessTools.Method(typeof(BundledAssetProvider),nameof(BundledAssetProvider.Provide)),
             prefix:new HarmonyMethod(typeof(R14Catalog),nameof(Provide)));
+    }
+    internal static void InstallSignalAndNames(HarmonyLib.Harmony harmony)
+    {
         harmony.Patch(AccessTools.Method(typeof(global::Il2Cpp.Localization),nameof(global::Il2Cpp.Localization.Get),new[]{typeof(string)}),
             prefix:new HarmonyMethod(typeof(R14Catalog),nameof(Localize)));
         SignalFlareRecipe.Install(harmony);

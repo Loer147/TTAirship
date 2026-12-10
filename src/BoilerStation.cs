@@ -590,7 +590,7 @@ internal sealed partial class BoilerStation : IDisposable
         });
         try {
             float minutes=litres*SnowMinutesPerLitre;
-            panel.Launch(SnowProgress,Mathf.Max(.25f,minutes*.25f),minutes,0,"","",true,false,snowCallback);
+            R4GearCompat.LaunchProgressBar(panel,SnowProgress,Mathf.Max(.25f,minutes*.25f),minutes,0,"","",true,false,snowCallback);
             if(snowActive)pouring(true);
         } catch {snowActive=false;snowPanel=null;throw;}
     }

@@ -319,10 +319,10 @@ public sealed partial class Mod
         }
     }
 
-    static void InstallCargoOwnership(HarmonyLib.Harmony harmony)
+    static void InstallCargoOwnershipCore(HarmonyLib.Harmony harmony)
     {
         void Scope(Type type,string method,string before){
-            var target=AccessTools.Method(type,method,Type.EmptyTypes)??throw new MissingMethodException(type.FullName,method);
+            var target=R4GearCompat.ResolveHarmonyTarget(type,method,Type.EmptyTypes);
             harmony.Patch(target,new HarmonyMethod(typeof(Mod),before),finalizer:new HarmonyMethod(typeof(Mod),nameof(EndCargoMask)));
         }
         Scope(typeof(GearManager),nameof(GearManager.Serialize),nameof(MaskShipGear));
@@ -339,10 +339,8 @@ public sealed partial class Mod
         Scope(typeof(BrokenDecorationInteraction),nameof(BrokenDecorationInteraction.SerializeAll),nameof(MaskShipRepairs));
         // SaveSceneData inlines SerializeScenePlacements into Serialize(false);
         // the global pass Serialize(true) selects only PlacementState.OnPlayer.
-        var serializePlacements=AccessTools.Method(typeof(PlaceableManager),nameof(PlaceableManager.Serialize),new[]{typeof(bool)})
-            ??throw new MissingMethodException(typeof(PlaceableManager).FullName,nameof(PlaceableManager.Serialize));
+        var serializePlacements=R4GearCompat.ResolveHarmonyTarget(typeof(PlaceableManager),nameof(PlaceableManager.Serialize),new[]{typeof(bool)});
         harmony.Patch(serializePlacements,postfix:new HarmonyMethod(typeof(Mod),nameof(FilterShipPlacements)));
-        InstallScCargo(harmony);
     }
     sealed class CargoMask
     {
@@ -397,6 +395,7 @@ public sealed partial class Mod
     }
     static void MaskShipGear(out CargoMask __state)
     {
+        if(cargoSaveAuthoritative)observedSaveMasks|=CargoSaveMasks.Gear;
         __state=new();
         foreach(var root in ShipSaveRoots()){
             foreach(var g in root.GetComponentsInChildren<GearItem>(true))
@@ -411,6 +410,7 @@ public sealed partial class Mod
     }
     static void MaskShipContainers(out CargoMask __state)
     {
+        if(cargoSaveAuthoritative)observedSaveMasks|=CargoSaveMasks.Containers;
         __state=new();
         foreach(var root in ShipSaveRoots())foreach(var c in root.GetComponentsInChildren<Container>(true)){
             if(c==null || c.m_DisableSerialization || !R4CargoPayload.OwnedComponent(root,c))continue;
@@ -446,7 +446,11 @@ public sealed partial class Mod
         }catch{mask.Restore();throw;}
         return mask;
     }
-    static void MaskShipDecorations(out CargoMask __state)=>__state=HideParts(DecorationItem.s_DecorationItems);
+    static void MaskShipDecorations(out CargoMask __state)
+    {
+        if(cargoSaveAuthoritative)observedSaveMasks|=CargoSaveMasks.Decorations;
+        __state=HideParts(DecorationItem.s_DecorationItems);
+    }
     static void MaskShipFires(out CargoMask __state)=>__state=HideParts(FireManager.m_Fires);
     static void MaskShipCures(out CargoMask __state)=>__state=HideParts(CuringStorage.s_AllCuringStorage);
     static void MaskShipPhotos(out CargoMask __state)=>__state=HideParts(FramedPhoto.s_AllFramedPhotos);
@@ -458,6 +462,7 @@ public sealed partial class Mod
     static void FilterShipPlacements(bool __0,PlacementRows __result)
     {
         if(__0 || __result==null || !cargoSaveAuthoritative)return;
+        observedSaveMasks|=CargoSaveMasks.Placements;
         var ids=new HashSet<string>(StringComparer.Ordinal);
         foreach(var root in ShipSaveRoots())foreach(var p in root.GetComponentsInChildren<Placeable>(true))
             if(p!=null && R4CargoPayload.OwnedComponent(root,p) && !string.IsNullOrEmpty(p.m_Guid))ids.Add(p.m_Guid);

@@ -36,7 +36,7 @@ public sealed partial class Mod
     static float NosePitch(Quaternion rotation)=>Mathf.Asin(Mathf.Clamp((rotation*Vector3.forward).y,-1,1))*Mathf.Rad2Deg;
     static double WorldHours()=>GameManager.GetTimeOfDayComponent()?.GetHoursPlayedNotPaused()??0;
     static bool HardPause()=>GameManager.m_IsPaused||Time.timeScale<=0||!InputManager.GetApplicationHasFocus()||uConsole.m_On||modMenuOpen?.GetValue(null) is true;
-    static bool FlightRunning()=>signalDescent==null && !awaitingLatePlacement && !HardPause() && !PilotMapOpen() && (!InterfaceManager.IsOverlayActiveImmediate() || boiler?.Busy==true);
+    static bool FlightRunning()=>signalDescent==null && !awaitingLatePlacement && !HardPause() && !PilotMapOpen() && (!InterfaceManager.IsOverlayActiveImmediate() || boiler?.Busy==true) && GameManager.GetPlayerManagerComponent()?.PlayerIsDead()!=true;
     static void StartSystems(SavedShip saved)
     {
         plant=saved.Plant??new SteamPlant();

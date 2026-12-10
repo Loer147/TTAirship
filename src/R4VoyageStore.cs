@@ -18,26 +18,57 @@ internal static class R4VoyageStore
         var slot=SaveGameSlots.GetSaveSlotFromName(name);
         if(slot==null && existingGame)throw new IOException("正在等待游戏载入存档槽。");
         if(slot!=null && SaveGameSlots.HasFilenameInSlot(name,Entry)){
-            Il2CppStructArray<byte>? record;
-            slot.Lock();
-            try{slot.m_Dict.TryGetValue(Entry,out record);}
-            finally{slot.UnLock();}
-            if(record==null)throw new IOException("正在等待游戏载入飞艇记录。");
-            var bytes=EncryptString.DecompressBytes(record);
-            if(bytes==null || bytes.Length==0)throw new InvalidDataException("飞艇存档记录解压失败。");
-            return ParseSlotRecord((byte[])bytes);
+            var json=ReadSlotJson(slot);
+            return Parse(json);
         }
         if(!existingGame)return new();
         using var archive=OpenArchive(name);
         return archive==null?new():ReadArchive(archive,region);
     }
 
-    // SaveDataToSlot serializes the voyage JSON as a JSON string before compression.
-    // Read those bytes from the active slot, including any in-memory checkpoint.
-    static R4VoyageState ParseSlotRecord(byte[] bytes)
+    internal static bool SlotHasAirshipEntry(SlotData? slot)
     {
-        var json=JsonSerializer.Deserialize<string>(bytes) ?? throw new InvalidDataException("飞艇存档记录为空。");
-        return Parse(json);
+        if(slot==null)return false;
+        slot.Lock();
+        try{return slot.m_Dict!=null && slot.m_Dict.ContainsKey(Entry);}
+        finally{slot.UnLock();}
+    }
+
+    internal static bool TryReadRawJson(string name,string region,out string json)
+    {
+        json="";
+        if(string.IsNullOrEmpty(name))return false;
+        var slot=SaveGameSlots.GetSaveSlotFromName(name);
+        if(slot!=null && SaveGameSlots.HasFilenameInSlot(name,Entry)){
+            json=ReadSlotJson(slot);
+            _=Parse(json);
+            return true;
+        }
+        using var archive=OpenArchive(name);
+        if(archive==null)return false;
+        foreach(var key in oldEntries){
+            if(archive.GetEntry(key) is not {} entry)continue;
+            using var reader=new StreamReader(entry.Open());
+            var raw=reader.ReadToEnd();
+            if(key==Entry){_=Parse(raw);json=raw;return true;}
+            var regions=JsonSerializer.Deserialize<Dictionary<string,SavedShip>>(raw)??throw new InvalidDataException("旧飞艇存档为空。");
+            var migrated=R4VoyageState.Migrate(regions,region);
+            json=JsonSerializer.Serialize(migrated);
+            return true;
+        }
+        return false;
+    }
+
+    static string ReadSlotJson(SlotData slot)
+    {
+        Il2CppStructArray<byte>? record;
+        slot.Lock();
+        try{slot.m_Dict.TryGetValue(Entry,out record);}
+        finally{slot.UnLock();}
+        if(record==null)throw new IOException("正在等待游戏载入飞艇记录。");
+        var bytes=EncryptString.DecompressBytes(record);
+        if(bytes==null || bytes.Length==0)throw new InvalidDataException("飞艇存档记录解压失败。");
+        return JsonSerializer.Deserialize<string>((byte[])bytes) ?? throw new InvalidDataException("飞艇存档记录为空。");
     }
 
     internal static R4VoyageState ReadArchive(ZipArchive archive,string region)
