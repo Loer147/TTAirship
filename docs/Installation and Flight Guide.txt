@@ -1,4 +1,4 @@
-TTAirship 1.1.5 for The Long Dark
+TTAirship 1.1.6 for The Long Dark
 
 The airship is a mobile base for Survival Mode. It comes with a workbench, a cooking stove and room for your supplies. Press Y inside the cabin to rearrange the furniture.
 
@@ -12,13 +12,13 @@ https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3
 To use the settings menu, put ModSettings.dll from ModSettings 2.2.6 (or 2.2.5 on game versions 2.58–2.60) in the game's Mods folder. Open Options > Mod Settings and select TTAirship. By default, the airship uses Chinese when the game is set to Chinese and English for other game languages. You can also choose either language manually.
 https://github.com/DigitalzombieTLD/ModSettings/releases/latest
 
-Woodworking Tools, the Heavy Hammer, the Hacksaw and the Prybar each have their own switch. All four start disabled. Before you summon your first ship, enable any tools you want placed aboard and confirm your settings. One set of Quality Tools for equipment repairs is always aboard a new ship. Containers still use the game's normal random loot tables. A ship you have already summoned keeps its cargo.
+You can also adjust Master volume, Steam engine volume, and Propeller volume (0%–100%, default 100%). Woodworking Tools, the Heavy Hammer, the Hacksaw and the Prybar each have their own switch. All four start disabled. Before you summon your first ship, enable any tools you want placed aboard and confirm your settings. One set of Quality Tools for equipment repairs is always aboard a new ship. Containers still use the game's normal random loot tables. A ship you have already summoned keeps its cargo.
 
 Summoning and boarding
 
 Each Survival save receives one airship signal flare. Equip it from your pack or the light sources section of the radial menu. Light it outdoors on a clear, level patch of ground. The ship takes about 20 seconds to land. If there is too little room, move and try again with the same flare.
 
-Click the hatch below the exterior door to extend the ladder, then click a rung. W climbs, S descends and Space lets go. Open the door from the platform. If you lose the ship, craft another airship signal flare at a lit workbench with one ordinary red flare and 10 in-game minutes. It brings back your ship with its furniture, cargo, boiler water and fuel. The propellers stop, thrust and helm return to zero, the transmissions shift to neutral and the gas envelope returns to 50%.
+Hold LMB on the hatch below the exterior door to extend the ladder (uses the vanilla click-hold crosshair and respects the game's Disable Click-Hold option), then click a rung. W climbs, S descends and Space lets go. Hold LMB on the exterior door from the platform to open it. If you lose the ship, craft another airship signal flare at a lit workbench with one ordinary red flare and 10 in-game minutes. It brings back your ship with its furniture, cargo, boiler water and fuel. The propellers stop, thrust and helm return to zero, the transmissions shift to neutral and the gas envelope returns to 50%.
 
 Getting steam up
 
@@ -49,4 +49,4 @@ Ease thrust back to zero before you reach your landing site. Pulling the levers 
 
 Move the gas lever right to compress the gas and descend. Near the ground, return it to balance and watch your descent rate. A hard landing or a collision with a tree or rock can damage the machinery.
 
-Click the square inspection hatch low on the side of the boiler to repair mechanical integrity. Below 40% (the yellow range on the integrity gauge), available power falls with wear. Below 20% (the red range), the boiler stops producing steam. Repair to 20% to restart it or to 40% to restore full power. To repair the brakes, open the washroom door and use the hatch on the wall directly ahead. Click the hatch to open the repair window. Confirm to spend one piece of scrap metal and restore up to 20 percentage points. Cancelling keeps your scrap metal.
+Use the square inspection hatch low on the side of the boiler to repair mechanical integrity. Below 40% (the yellow range on the integrity gauge), available power falls with wear. Below 20% (the red range), the boiler stops producing steam. Repair to 20% to restart it or to 40% to restore full power. To repair the brakes, open the washroom door and use the hatch on the wall directly ahead. Hold LMB on either service hatch (respecting the game's click-hold setting) to open the repair window. Confirm to spend one piece of scrap metal and restore up to 20 percentage points. Cancelling keeps your scrap metal.

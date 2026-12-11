@@ -18,18 +18,23 @@ internal sealed class R4Controls
     NVec localHit, localEye, localForward, grabEye, lastTrackEye, lastTrackForward;
     NVec wheelCenter, wheelAxis, previousSpoke;
     float wheelDeadRadiusSquared;
-    string? pointed, grabbed;
+    string? pointed, grabbed, holdTarget;
 
-    float trackFraction, balanceClickTravel;
+    float trackFraction, balanceClickTravel, holdElapsed, holdRequired;
     bool keyboardYoke, pendingBalanceClick, showAimDot;
     int aimFrame = -1, aimMode;
 
-    public bool CapturingMouse => grabbed != null;
+    public bool CapturingMouse => grabbed != null || holdTarget != null;
+    public bool HoldingAction => holdTarget != null;
+    public string? HoldTarget => holdTarget;
+    public float HoldElapsed => holdElapsed;
+    public float HoldRequired => holdTarget != null ? holdRequired : 0f;
+    public bool HoveringHoldTarget => grabbed == null && R4NativeClickHold.IsHoldTarget(pointed);
     internal bool HoldingHorn => grabbed == "controls.horn";
     public bool YokeHeld => grabbed == "yoke.turn" || keyboardYoke;
     public bool HasTarget => pointed != null;
     public bool ShowAimDot => showAimDot || CapturingMouse;
-    public string? Target => grabbed ?? pointed;
+    public string? Target => grabbed ?? holdTarget ?? pointed;
 
     static float Handle(SteamPlant plant, string id) => id switch
     {
@@ -40,8 +45,9 @@ internal sealed class R4Controls
 
     public void Release()
     {
-        grabbed = pointed = null;
+        grabbed = holdTarget = pointed = null;
         grabbedCollider = pointedCollider = null;
+        holdElapsed = holdRequired = 0f;
         keyboardYoke = false;
         pendingBalanceClick = false;
         showAimDot = false;
@@ -121,7 +127,7 @@ internal sealed class R4Controls
         }else if(assisted){
             localHit=localEye+localForward*NVec.Dot(localHit-localEye,localForward);
         }
-        showAimDot|=pointed is "boarding.toggle" or "boarding.ladder" || NVec.DistanceSquared(localHit,localEye)<=InsideReach*InsideReach;
+        showAimDot|=pointed is "door" or "boarding.toggle" or "boarding.ladder" || NVec.DistanceSquared(localHit,localEye)<=InsideReach*InsideReach;
     }
 
     void Cast(AirshipAsset ship,Transform? player,bool aboard,bool seated,Vector3 origin,Vector3 direction,
@@ -235,6 +241,26 @@ internal sealed class R4Controls
             Drag(plant, notice);
             consumed = true;
         }
+        else if (holdTarget != null)
+        {
+            if (thirdPerson || !Input.GetMouseButton(0) || pointed != holdTarget)
+            {
+                holdTarget = null;
+                holdElapsed = holdRequired = 0f;
+            }
+            else
+            {
+                holdElapsed += Mathf.Clamp(Time.unscaledDeltaTime, 0f, .1f);
+                consumed = true;
+                if (holdElapsed >= holdRequired)
+                {
+                    string completed = holdTarget;
+                    holdTarget = null;
+                    holdElapsed = holdRequired = 0f;
+                    dispatch(completed);
+                }
+            }
+        }
         else if (!thirdPerson && pointed != null)
         {
             float wheel=Input.mouseScrollDelta.y;
@@ -246,7 +272,9 @@ internal sealed class R4Controls
             }
             else if (Input.GetMouseButtonDown(0))
             {
-                if(pointed.StartsWith("map.",StringComparison.Ordinal))dispatch(pointed);
+                float duration = R4NativeClickHold.HoldDuration(pointed);
+                if (duration > 0f) { holdTarget = pointed; holdElapsed = 0f; holdRequired = duration; }
+                else if (pointed.StartsWith("map.",StringComparison.Ordinal)) dispatch(pointed);
                 else Begin(plant, dispatch);
                 consumed = true;
             }

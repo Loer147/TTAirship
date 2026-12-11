@@ -92,7 +92,7 @@ internal sealed partial class R4Audio : IDisposable
     Camera? earCamera;
     Vector3 eye,earRight;
     bool paused,restored,venting,pouring,disposed;
-    float mix=1f,nextSettings,interior,attackRemaining;
+    float gameMix=1f,mix=1f,masterOpt=-1f,engineOpt=-1f,propOpt=-1f,nextSettings,interior,attackRemaining;
     float roomTransmission=1f;
 
     static Stream Open(string name)=>typeof(R4Audio).Assembly.GetManifestResourceStream("TTAirship."+name)
@@ -258,20 +258,31 @@ internal sealed partial class R4Audio : IDisposable
         ApplyVolume(v);
     }
 
+    void SyncOptionVolumes()
+    {
+        float nextMaster=AirshipOptions.MasterVolume;
+        float nextEngine=AirshipOptions.EngineVolume;
+        float nextProp=AirshipOptions.PropellerVolume;
+        float nextMix=gameMix*nextMaster;
+        if(nextMix==mix && nextMaster==masterOpt && nextEngine==engineOpt && nextProp==propOpt)return;
+        mix=nextMix;masterOpt=nextMaster;engineOpt=nextEngine;propOpt=nextProp;
+        engine.ViewGain=roomTransmission*nextEngine;
+        for(int i=0;i<props.Length;i++)
+        {
+            props[i].ViewGain=(1f-interior)*nextProp;
+            cabinProps[i].ViewGain=interior*R4MachineMix.CabinPropellerGain*roomTransmission*nextProp;
+        }
+        foreach(var v in voices) ApplyVolume(v);
+    }
+
     void RefreshSettings()
     {
         // TLD's main audio mix runs in Wwise. Read its options without changing
         // the listener volume of other mods using Unity audio.
         var options=SettingsState.Instance;
         if(options!=null)
-        {
-            float next=Math.Clamp(options.m_MasterVolume,0,1)*Math.Clamp(options.m_SoundVolume,0,1);
-            if(next!=mix)
-            {
-                mix=next;
-                foreach(var v in voices) ApplyVolume(v);
-            }
-        }
+            gameMix=Math.Clamp(options.m_MasterVolume,0,1)*Math.Clamp(options.m_SoundVolume,0,1);
+        SyncOptionVolumes();
         // Some scenes only supply an AkAudioListener. Use the actual FPS camera
         // (also used for seated/orbit view) when Unity has no enabled listener.
         var camera=GameManager.GetVpFPSCamera()?.GetCameraComponent();
@@ -390,7 +401,7 @@ internal sealed partial class R4Audio : IDisposable
         // About -12 dB with this room's door closed and -6 dB halfway open.
         float roomTarget=room==null?1f:MathF.Pow(.25f,1f-ship.RoomDoorPosition(room));
         roomTransmission=instant?roomTarget:R4MachineMix.Approach(roomTransmission,roomTarget,Math.Min(dt,1f/30f),.12f);
-        engine.ViewGain=roomTransmission;
+        engine.ViewGain=roomTransmission*AirshipOptions.EngineVolume;
     }
 
     void Machines(SteamPlant p,float dt,bool instant=false)
@@ -398,11 +409,12 @@ internal sealed partial class R4Audio : IDisposable
         Machine(engine,Clip("21-01"),p.EngineRpm,265f,false,dt,instant);
         var exteriorClip=Clip("14-01");
         var cabinClip=clips["propeller_run.cabin"];
+        float propVol=AirshipOptions.PropellerVolume;
         for(int i=0;i<props.Length;i++)
         {
             var dry=props[i];var cabin=cabinProps[i];
-            dry.ViewGain=1f-interior;
-            cabin.ViewGain=interior*R4MachineMix.CabinPropellerGain*roomTransmission;
+            dry.ViewGain=(1f-interior)*propVol;
+            cabin.ViewGain=interior*R4MachineMix.CabinPropellerGain*roomTransmission*propVol;
             Machine(dry,exteriorClip,i==0?p.RpmLeft:p.RpmRight,SteamPlant.MaximumRpm,true,dt,instant);
             SetGain(cabin,dry.Gain);
             if(dry.Looping && Math.Abs(cabin.Source.pitch-dry.Source.pitch)>.002f)
@@ -436,6 +448,7 @@ internal sealed partial class R4Audio : IDisposable
             RefreshSettings();
             nextSettings=Time.unscaledTime+1f;
         }
+        else SyncOptionVolumes();
         float dt=Math.Min(.15f,Time.unscaledDeltaTime);
         RefreshEar(thirdPerson,dt);
         float now=Time.unscaledTime;
@@ -526,7 +539,7 @@ internal sealed partial class R4Audio : IDisposable
         }
         if(start || Time.unscaledTime>=nextSettings){
             RefreshSettings();nextSettings=Time.unscaledTime+1f;
-        }
+        }else SyncOptionVolumes();
         if(earCamera!=null){var ear=earCamera.transform;eye=ear.position;earRight=ear.right;}
         if(start){
             Loop(cabinWind,muffledWindClip,false);

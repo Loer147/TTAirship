@@ -6,7 +6,7 @@ using System.Reflection;
 using UnityEngine;
 using static TTAirship.AirshipAsset;
 
-[assembly:MelonInfo(typeof(TTAirship.Mod),"TTAirship","1.1.5","Local integration")]
+[assembly:MelonInfo(typeof(TTAirship.Mod),"TTAirship","1.1.6","Local integration")]
 [assembly:MelonGame("Hinterland","TheLongDark")]
 [assembly:MelonPriority(200)]
 namespace TTAirship;
@@ -170,11 +170,12 @@ public sealed partial class Mod:MelonMod
             });
             TryInstallPeripheral("SCPlus 家具兼容","SCPlus cargo sync",InstallScCargo);
             TryInstallPeripheral("环境危险与野兽防护","hazard & wildlife shield",InstallHazardShield);
+            TryInstallPeripheral("原版长按准星界面","native click-hold crosshair",R4NativeClickHold.Install);
 
             ready=true;
             LoggerInstance.Msg(degradedSubsystems.Count==0
-                ? "Ready. Survival airship signal flare enabled (1.1.5)."
-                : $"Ready with {degradedSubsystems.Count} paused peripheral subsystem(s) (1.1.5).");
+                ? "Ready. Survival airship signal flare enabled (1.1.6)."
+                : $"Ready with {degradedSubsystems.Count} paused peripheral subsystem(s) (1.1.6).");
         } catch(Exception ex){EnterVaultReadOnlyMode(ex);}
     }
     void Patch(Type type,string method,string? prefix,string? postfix)=>PatchCore(type,method,prefix,postfix);
@@ -738,7 +739,7 @@ public sealed partial class Mod:MelonMod
         string placed=__state!=nativePlacementSerial?nativePlacedRegion:"";
         Reset();nativePlacedRegion=placed;loadingExistingSlot=true;
     }
-    static void DisposeShip(){ResetSignalScene();ResetHazardShieldState();ClearCargo();ReleasePlayer();controls.Stop();StopSystems();ship?.Dispose();ship=null;tickFrame=-1;sampleWalk=false;ResetTiming();}
+    static void DisposeShip(){ResetSignalScene();ResetHazardShieldState();R4NativeClickHold.Reset();ClearCargo();ReleasePlayer();controls.Stop();StopSystems();ship?.Dispose();ship=null;tickFrame=-1;sampleWalk=false;ResetTiming();}
     static void Reset(){ResetHazardShieldState();DisposeShip();ReleaseStandbyHull();ResetVoyage();loaded=false;faulted=false;scene="";}
     static void Fail(Exception ex)
     {
@@ -785,6 +786,7 @@ public sealed partial class Mod:MelonMod
             R4CabinFog.ReleaseShared();
             R4RoomHighlights.ReleaseShared();
             R4EquipmentShader.ReleaseShared();
+            R4NativeClickHold.Reset();
             ReleaseMapLocation();
             R4CabinSnow.RetryDetachedViews(true);
             UnpatchAllOwned();
@@ -814,19 +816,19 @@ public sealed partial class Mod:MelonMod
                 text=text.Length==0?help:text+"\n"+help;
             }
             if(aboard && approachHint.Length>0)text=approachHint+"\n"+text;
-            if(!controls.ThirdPerson && (!OnLadder || CanAimFromLadder) && cockpit.ShowAimDot &&
-               Event.current.type==EventType.Repaint && !NativeAimPointVisible())
-            {
-                float x=Screen.width*.5f, y=Screen.height*.5f;
-                var dot=Texture2D.whiteTexture;
-                if(dot!=null){
-                    var previous=GUI.color;
-                    try{
-                        GUI.color=new Color(0,0,0,.7f);
-                        GUI.DrawTexture(new Rect(x-2.5f,y-2.5f,5,5),dot);
-                        GUI.color=cockpit.Target!=null?new Color(.8f,1,.7f):new Color(1,1,1,.88f);
-                        GUI.DrawTexture(new Rect(x-1.5f,y-1.5f,3,3),dot);
-                    }finally{GUI.color=previous;}
+            if(!controls.ThirdPerson && (!OnLadder || CanAimFromLadder) && Event.current.type==EventType.Repaint){
+                if(cockpit.ShowAimDot && !R4NativeClickHold.OwnsCrosshair && !NativeAimPointVisible()){
+                    float x=Screen.width*.5f, y=Screen.height*.5f;
+                    var dot=Texture2D.whiteTexture;
+                    if(dot!=null){
+                        var previous=GUI.color;
+                        try{
+                            GUI.color=new Color(0,0,0,.7f);
+                            GUI.DrawTexture(new Rect(x-2.5f,y-2.5f,5,5),dot);
+                            GUI.color=cockpit.Target!=null?new Color(.8f,1,.7f):new Color(1,1,1,.88f);
+                            GUI.DrawTexture(new Rect(x-1.5f,y-1.5f,3,3),dot);
+                        }finally{GUI.color=previous;}
+                    }
                 }
             }
         }
@@ -855,11 +857,24 @@ public sealed partial class Mod:MelonMod
         }
     }
 
+    internal static bool TryGetHoldHudState(out bool hoveringHold,out bool holding,out float elapsed,out float duration)
+    {
+        if(LiveHull() && !Paused() && boiler?.Busy!=true && !chartFocused && !controls.ThirdPerson && !OnLadder){
+            hoveringHold=cockpit.HoveringHoldTarget;
+            holding=cockpit.HoldingAction;
+            elapsed=cockpit.HoldElapsed;
+            duration=cockpit.HoldRequired;
+            return hoveringHold || holding;
+        }
+        hoveringHold=holding=false;elapsed=duration=0f;
+        return false;
+    }
+
     static bool NativeAimPointVisible()
     {
         var hud=InterfaceManager.GetPanel<Panel_HUD>();
         if(hud==null)return false;
-        return Visible(hud.m_Sprite_Crosshair) || Visible(hud.m_Sprite_CrosshairClickHold);
+        return Visible(hud.m_Sprite_Crosshair) || Visible(hud.m_Sprite_CrosshairClickHold) || Visible(hud.m_ProgressBar_Item);
         static bool Visible(UISprite? sprite)=>sprite!=null && sprite.isActiveAndEnabled && sprite.isVisible
             && sprite.CalculateFinalAlpha(Time.frameCount)>.45f;
     }

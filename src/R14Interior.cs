@@ -91,8 +91,12 @@ internal static class R14Interior
     {
         if(finishes.TryGetValue(key,out var previous)&&previous!=null)return previous;
         var spec=Art.Value.Materials[key];
-        var legacy=spec.Cutout?Shader.Find("Legacy Shaders/Transparent/Cutout/Diffuse"):null;
-        var shader=legacy??Shader.Find("Standard");
+        var cutout=spec.Cutout
+            ?(Shader.Find("Shader Forge/TLD_StandardCutout")
+                ??Shader.Find("_LongDark/Self-Illumin/DiffuseCutout")
+                ??Shader.Find("Legacy Shaders/Transparent/Cutout/Diffuse"))
+            :null;
+        var shader=cutout??Shader.Find("Standard");
         var m=new Material(shader){name=key,hideFlags=HideFlags.DontUnloadUnusedAsset,
             color=new Color(spec.Color[0],spec.Color[1],spec.Color[2],spec.Color[3])};
         if(spec.Image is {} image){
@@ -105,12 +109,15 @@ internal static class R14Interior
             m.mainTexture=tex;
         }
         if(m.HasProperty("_Glossiness"))m.SetFloat("_Glossiness",.22f);
-        if(spec.Cutout && legacy==null){
-            m.SetFloat("_Mode",1);
+        if(spec.Cutout){
+            if(m.HasProperty("_Cutoff"))m.SetFloat("_Cutoff",.45f);
+            if(m.HasProperty("_DetailStrength"))m.SetFloat("_DetailStrength",0f);
             m.SetOverrideTag("RenderType","TransparentCutout");
-            m.SetFloat("_Cutoff",.45f);
-            m.EnableKeyword("_ALPHATEST_ON");
             m.renderQueue=(int)UnityEngine.Rendering.RenderQueue.AlphaTest;
+            if(cutout==null){
+                m.SetFloat("_Mode",1);
+                m.EnableKeyword("_ALPHATEST_ON");
+            }
         }
         return finishes[key]=m;
     }

@@ -104,6 +104,12 @@ internal sealed partial class AirshipAsset : IDisposable
     internal bool IsBoardingPlatform(Collider c)=>boardingFloors.Contains(c.GetInstanceID());
     internal static readonly Vector3 WaterPort=new(-.8833f,2.705f,12.8292f);
     readonly List<UObject> resources = new();
+    void Own(UObject resource)
+    {
+        if(resource==null)return;
+        resource.hideFlags|=HideFlags.DontUnloadUnusedAsset;
+        resources.Add(resource);
+    }
     readonly Dictionary<string,Transform> nodes = new(StringComparer.Ordinal);
     readonly List<(Transform Node, Vector3 Closed, Vector3 Push, Vector3 Slide)> doorNodes = new();
     readonly Dictionary<string,BoxCollider> openRoomPicks=new(StringComparer.Ordinal);
@@ -112,6 +118,7 @@ internal sealed partial class AirshipAsset : IDisposable
     readonly R4FlightShape flight;
     readonly R4RigDriver rig;
     readonly R4CockpitHardware hardware;
+    readonly R4EngineBelt engineBelt;
     internal readonly R4CabinFixtures Fixtures;
     internal readonly R4Navigation Navigation;
     internal string? HitAction(Collider c)
@@ -133,6 +140,7 @@ internal sealed partial class AirshipAsset : IDisposable
         if(openRoomPicks.TryGetValue(input,out var pick) && (rig.Value(input)>.96f)!=(value>.96f))
             pick.enabled=value>.96f;
         rig.Set(input,value);
+        if(input=="engine.crank")engineBelt.SetCrankDegrees(value);
     }
     internal void UpdateRig(){if(rig.Update())flight.Invalidate();}
     internal float AdvanceLadder(float start,float target,Func<Vector3,Vector3,Quaternion,bool> clearBox)
@@ -206,10 +214,10 @@ internal sealed partial class AirshipAsset : IDisposable
                 var slide = Offset(node.DoorSlide);
                 if(push.sqrMagnitude+slide.sqrMagnitude>1e-12f) doorNodes.Add((transform,rest,push,slide));
             }
-            materials = new R4Materials(resources.Add);
-            InitRoomPlaques(materials,resources.Add);
-            var artKit=new R4Refinished(resources.Add,part=>Geometry(part,true),materials.Labels);
-            var warningFinishes=new R4LampDisplay.Finishes(resources.Add);
+            materials = new R4Materials(Own);
+            InitRoomPlaques(materials,Own);
+            var artKit=new R4Refinished(Own,part=>Geometry(part,true),materials.Labels);
+            var warningFinishes=new R4LampDisplay.Finishes(Own);
             rig = new R4RigDriver(Data,definitions,nodes,warningFinishes);
             var visuals = R4VisualBatches.Build(Data.Meshes,definitions,materials,furnished);
             var windowSurfaces=new List<(Mesh Geometry,Texture Paint)>();
@@ -245,21 +253,22 @@ internal sealed partial class AirshipAsset : IDisposable
             foreach(var collider in Data.Colliders) CreateCollider(collider);
             if(furnished)R14Interior.FitStructure(Root.transform,nodes[Data.ExtraMotions.Single(m=>m.Input=="bathroom.door").Node],
                 collider=>collisionIds.Add(collider.GetInstanceID()),materials);
-            hardware=new R4CockpitHardware(nodes,resources.Add,part=>Geometry(part,true),(collider,input)=>{
+            hardware=new R4CockpitHardware(nodes,Own,part=>Geometry(part,true),(collider,input)=>{
                 RegisterDevice(collider,input);
                 if(input=="controls.link")nodes[input]=collider.transform;
             },RegisterGripAssist,artKit);
-            Fixtures=new R4CabinFixtures(Root.transform,resources.Add,(collider,input)=>{
+            engineBelt=new R4EngineBelt(Root.transform,Own,part=>Geometry(part,true));
+            Fixtures=new R4CabinFixtures(Root.transform,Own,(collider,input)=>{
                 RegisterDevice(collider,input);
                 if(input=="controls.searchlight" || input.StartsWith("light.",StringComparison.Ordinal))
                     nodes[input]=collider.transform;
             },part=>Geometry(part,true),materials.Get,warningFinishes,artKit,
                 Data.Meshes.First(mesh=>mesh.Material==R4CabinWindows.MaterialName),windowSurfaces,furnished);
-            Navigation=new R4Navigation(Root.transform,resources.Add,RegisterDevice,artKit);
+            Navigation=new R4Navigation(Root.transform,Own,RegisterDevice,artKit);
             AddLadderPicks();
             AddRoomPick("bedroom.door","COL_HIT_BedroomDoor_Handle","COL_MOV_BedroomDoor");
             AddRoomPick("bathroom.door","COL_HIT_WashroomDoor_Handle","COL_MOV_WashroomDoor");
-            var service=R4Markings.Install(Root.transform,nodes,resources.Add,artKit);
+            var service=R4Markings.Install(Root.transform,nodes,Own,artKit);
             collisionIds.Add(service.GetInstanceID());
             actions.Add(service.GetInstanceID(),"boiler.repair");
             // Once the door has slid behind the cabin side, the original doorway remains clickable.
@@ -445,7 +454,7 @@ internal sealed partial class AirshipAsset : IDisposable
     Mesh Geometry(MeshData data,bool visual)
     {
         var mesh = new Mesh{name=data.Name};
-        resources.Add(mesh);
+        Own(mesh);
         var vertices = Vectors(data.Vertices);
         var delta=Vectors(data.MorphDelta);
         if(delta.Length>0){

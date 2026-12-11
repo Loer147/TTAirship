@@ -574,6 +574,12 @@ internal sealed partial class BoilerStation : IDisposable
         creditedLitres=earned;
     }
 
+    internal static float SnowRealSeconds(float litres)
+    {
+        if(litres<=1f)return Mathf.Max(.5f,2f*litres);
+        return Mathf.Lerp(2f,12f,Mathf.Clamp01((litres-1f)/(SteamPlant.TankCapacity-1f)));
+    }
+
     void StartSnow()
     {
         float litres=Mathf.Min(queuedLitres,SteamPlant.TankCapacity-plant.TankLitres);
@@ -590,7 +596,7 @@ internal sealed partial class BoilerStation : IDisposable
         });
         try {
             float minutes=litres*SnowMinutesPerLitre;
-            R4GearCompat.LaunchProgressBar(panel,SnowProgress,Mathf.Max(.25f,minutes*.25f),minutes,0,"","",true,false,snowCallback);
+            R4GearCompat.LaunchProgressBar(panel,SnowProgress,SnowRealSeconds(litres),minutes,0,"","",true,false,snowCallback);
             if(snowActive)pouring(true);
         } catch {snowActive=false;snowPanel=null;throw;}
     }

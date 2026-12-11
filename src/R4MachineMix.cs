@@ -4,7 +4,8 @@ internal static class R4MachineMix
 {
     internal const float PropellerPeak=.70f;
     internal const float PropellerRadius=76f;
-    internal const float CabinPropellerGain=.97f;
+    internal const float CabinPropellerGain=.67f;
+    internal const float EngineBaseGain=.864f;
 
     // Local metre coordinates of R4's interior partitions. The washroom door
     // is recessed into the aft room: the narrow space between its two return
@@ -60,7 +61,7 @@ internal static class R4MachineMix
             float low=Math.Min(1f,4f*speed);
             return (.497f*MathF.Sqrt(speed),Math.Max(.02f,.88f*speed+.52f*low*(2f-low)));
         }
-        return (.96f*MathF.Sqrt(speed),Math.Max(.02f,4.32f*speed*maximum/(8f*60f)));
+        return (EngineBaseGain*MathF.Sqrt(speed),Math.Max(.02f,4.32f*speed*maximum/(8f*60f)));
     }
 
     internal static float Distance(float metres,float radius)
