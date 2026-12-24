@@ -127,6 +127,14 @@ public sealed partial class Mod
         return false;
     }
 
+    static partial void CheckScPlusLiftRestrictionsActive(Il2Cpp.PlayerManager pm,ref bool active)
+    {
+        if(scList!=null && pm.m_ObjectToPlaceDecorationItem!=null &&
+           Il2Cpp.InputManager.m_CurrentContext!=null &&
+           Il2Cpp.InputManager.GetSprintDown(Il2Cpp.InputManager.m_CurrentContext))
+            active=true;
+    }
+
     static partial void SuspendReplacedObjectGuid(ObjectGuid comp,string id)
     {
         try{if(comp!=null)Il2CppTLD.PDID.PdidTable.RuntimeUnregister(comp,false);}catch{}

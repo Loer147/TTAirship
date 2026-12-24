@@ -507,6 +507,7 @@ internal sealed partial class R4CargoPayload
     void Finish(GameObject root,R4CargoKey key,Vector3 pos,Quaternion rot)
     {
         if(key.Kind=="decoration" && Address.Length>0)R14Furnishing.RestoreDecoration(root,Address,key.Name,key.InteriorId);
+        else if(key.InteriorId==92)R14Furnishing.RestoreDecoration(root,Address.Length>0?Address:R14Interior.Get(92).Address,key.Name,92);
         root.transform.SetPositionAndRotation(pos,rot);
         root.transform.localScale=new Vector3(Scale[0],Scale[1],Scale[2]);
         root.name=key.Name;

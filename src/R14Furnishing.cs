@@ -12,6 +12,11 @@ internal static partial class R14Furnishing
 {
     const string Marker="TTAirship.R14.";
     static readonly Dictionary<string,GameObject> prefabs=new(StringComparer.Ordinal);
+    internal static void RegisterTestPrefab(string guid,GameObject? prefab)
+    {
+        if(prefab==null)prefabs.Remove(guid);
+        else prefabs[guid]=prefab;
+    }
     static readonly Dictionary<int,Bounds> wallLocalBoundsCache=new();
     internal static bool TryGetCustomWallMount(GameObject root,out Vector3 localOutward,out float yawOffset,out Bounds localBounds)
     {
@@ -77,6 +82,30 @@ internal static partial class R14Furnishing
          Math.Abs(payload.Scale[0]/payload.Scale[1]-.60827f/.9f)<.01f &&
          Math.Abs(payload.Scale[2]/payload.Scale[1]-1.34506f/.9f)<.01f));
 
+    internal static float EffectiveFactoryYaw(R14Interior.Item item)=>item.Id==92?item.Yaw+180f:item.Yaw;
+    internal static bool EffectiveWallFlag(R14Interior.Item item)=>item.Wall || item.Id==92;
+
+    static bool TryGetNativeFactoryOffset(R14Interior.Item item,Vector3? savedScale,out Vector3 offset)
+    {
+        offset=Vector3.zero;
+        if(!item.Native || string.IsNullOrEmpty(item.Address))return false;
+        try{
+            var prefab=Prefab(item.Address);
+            var b=item.Id==50
+                ?prefab.transform.Find("OBJ_Television_LOD0").GetComponent<MeshFilter>().sharedMesh.bounds
+                :ModelBounds(prefab);
+            var size=V(item.Size);
+            var scale=savedScale??(item.Id is 19 or 50
+                ?prefab.transform.localScale
+                :new Vector3(size.x/Math.Max(.001f,b.size.x),size.y/Math.Max(.001f,b.size.y),size.z/Math.Max(.001f,b.size.z)));
+            offset=Vector3.Scale(new Vector3(b.center.x,b.min.y,b.center.z),scale);
+            return true;
+        }catch{
+            offset=Vector3.zero;
+            return false;
+        }
+    }
+
     internal static void UpgradeFittedPose(R4CargoPose pose)
     {
         if(pose.Payload is not {} payload)return;
@@ -85,6 +114,22 @@ internal static partial class R14Furnishing
         if(LegacyCrewCase(key)){UpgradeCrewCase(pose,payload);return;}
         var position=V(pose.Position);
         var rotation=new Quaternion(pose.Rotation[0],pose.Rotation[1],pose.Rotation[2],pose.Rotation[3]);
+        if(key.InteriorId==92 && pose.OriginalMount){
+            var medLayout=R14Interior.Get(92);
+            var oldFactoryRot=Quaternion.Euler(0f,medLayout.Yaw,0f);
+            if(Quaternion.Angle(rotation,oldFactoryRot)<2f){
+                Vector3? savedScale=payload.Scale is {Length:3}?V(payload.Scale):null;
+                if(!TryGetNativeFactoryOffset(medLayout,savedScale,out var nativeOffset))return;
+                var bottomCenter=position+rotation*nativeOffset;
+                if(Vector3.Distance(bottomCenter,V(medLayout.Position))<.045f){
+                    var newRot=rotation*Quaternion.Euler(0f,180f,0f);
+                    var newPos=bottomCenter-newRot*nativeOffset;
+                    pose.Position=new[]{newPos.x,newPos.y,newPos.z};
+                    pose.Rotation=new[]{newRot.x,newRot.y,newRot.z,newRot.w};
+                }
+            }
+            return;
+        }
         if(key.InteriorId is >=20 and <=23 && pose.OriginalMount && pose.SupportKey is {InteriorId:19,Name:OldBench} support){
             // The stock iron top sits 1.56 mm below the previous wooden top.
             pose.Position[1]-=.00156f;
@@ -225,11 +270,12 @@ internal static partial class R14Furnishing
         foreach(int id in initial){
             if(!R14Interior.HasLayout(id) || R14Interior.IsRetiredFactoryItem(id))continue;
             var item=R14Interior.Get(id);
-            Prepare(id,"",V(item.Position),Quaternion.Euler(0,item.Yaw,0));
+            Prepare(id,"",V(item.Position),Quaternion.Euler(0,EffectiveFactoryYaw(item),0));
         }
         if(saved?.Cargo is {} cargo)foreach(var row in cargo){
             if(row?.Valid!=true || !R14Interior.HasLayout(row.Key.InteriorId) || row.Payload==null || row.PreferNative ||
                string.IsNullOrEmpty(row.Key.Id) || Mod.IsUntouchedFactoryKettle(row))continue;
+            UpgradeFittedPose(row);
             var q=row.Rotation;
             Prepare(row.Key.InteriorId,row.Key.Id,V(row.Position),new Quaternion(q[0],q[1],q[2],q[3]));
         }
@@ -246,15 +292,18 @@ internal static partial class R14Furnishing
         }
     }
     static void SetupDecoration(GameObject go,R14Interior.Item item)=>SetupDecoration(go,
-        ItemAddress(item),R14FurnitureNames.Key(item.Id),V(item.Size),item.Wall,item.Native,!UsesCatalogPlaceable(item.Id));
+        ItemAddress(item),R14FurnitureNames.Key(item.Id),V(item.Size),EffectiveWallFlag(item),item.Native,!UsesCatalogPlaceable(item.Id));
 
     internal static void RestoreDecoration(GameObject go,string address,string name,int interiorId)
     {
         var item=interiorId>0 && interiorId<=R14Interior.Art.Value.Items.Length?R14Interior.Get(interiorId):null;
         bool catalogFixture=UsesCatalogPlaceable(interiorId);
         if(catalogFixture)address=R14Catalog.Address(interiorId);
+        bool forceWall=item!=null && EffectiveWallFlag(item) && interiorId==92;
         if(go.GetComponent<DecorationItem>() is {} existing){
             if(item!=null)SetDecorationName(existing,R14FurnitureNames.Key(interiorId),item.Native);
+            if(forceWall)existing.m_PlacementRules=(existing.m_PlacementRules & ~(PlaceMeshRules.AllowFloorPlacement|PlaceMeshRules.AllowStacking))
+                |PlaceMeshRules.AllowWallPlacement|PlaceMeshRules.IgnoreCloseObjects;
             if(catalogFixture){
                 existing.m_AllowInInventory=false;
                 existing.m_DecorationPrefab=new(address);
@@ -263,7 +312,7 @@ internal static partial class R14Furnishing
             return;
         }
         var size=go.GetComponentInChildren<Renderer>()?.bounds.size??Vector3.one;
-        SetupDecoration(go,address,item==null?name:R14FurnitureNames.Key(interiorId),size,item?.Wall??false,item?.Native??true,!catalogFixture);
+        SetupDecoration(go,address,item==null?name:R14FurnitureNames.Key(interiorId),size,item!=null && EffectiveWallFlag(item),item?.Native??true,!catalogFixture);
         EnableFurnitureInteraction(go);
     }
     static void SetDecorationName(DecorationItem deco,string displayKey,bool native)
@@ -295,6 +344,9 @@ internal static partial class R14Furnishing
             if(go.layer==vp_Layer.Default || go.layer==vp_Layer.TerrainObject)go.layer=vp_Layer.InteractiveProp;
         }
         if(!allowInInventory)deco.m_AllowInInventory=false;
+        if(wall && address==R14Interior.Get(92).Address)
+            deco.m_PlacementRules=(deco.m_PlacementRules & ~(PlaceMeshRules.AllowFloorPlacement|PlaceMeshRules.AllowStacking))
+                |PlaceMeshRules.AllowWallPlacement|PlaceMeshRules.IgnoreCloseObjects;
         SetDecorationName(deco,display,native);
         deco.m_DecorationPrefab=new(address);
         if(go.GetComponent<Placeable>() is {} placed)placed.m_Addressable=new(address);
@@ -565,7 +617,7 @@ public sealed partial class Mod
             GameObject? go=null;
             DeckItem? mounted=null;
             try{
-                go=R14Furnishing.Create(id,hull.TransformPoint(V(item.Position)),hull.rotation*Quaternion.Euler(0,item.Yaw,0),true,TakePreparedFurniture(id,""));
+                go=R14Furnishing.Create(id,hull.TransformPoint(V(item.Position)),hull.rotation*Quaternion.Euler(0,R14Furnishing.EffectiveFactoryYaw(item),0),true,TakePreparedFurniture(id,""));
                 if(!R4CargoIdentity.TryDescribe(go,true,out var key))throw new InvalidDataException("不能登记艇载身份");
                 key.InteriorId=id;key.BakedPath=key.AssetScene=key.BakedRegion=null;
                 var pose=CargoPose(go,key);pose.OriginalMount=true;

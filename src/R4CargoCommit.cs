@@ -49,11 +49,19 @@ public sealed partial class Mod
         => c!=null && ship!=null && ship.Owns(c) && c.name.StartsWith("COL_CAB_Window_",StringComparison.Ordinal);
 
     static partial void CheckHullColliderBlocksWallMount(AirshipAsset owner,Collider c,ref bool blocked);
+    static partial void CheckScPlusLiftRestrictionsActive(PlayerManager pm,ref bool active);
 
     static partial void CheckMountedCabinWall(Collider? surface,ref bool mounted)
     {
         if(surface!=null && ship!=null && IsCabinMountableWallCollider(ship,surface))
             mounted=true;
+    }
+
+    internal static bool IsCabinCockpitWindowHit(RaycastHit hit)
+    {
+        if(hit.collider==null || PlacementShip is not {} owner || owner.Root==null || !owner.Owns(hit.collider))return false;
+        R4CabinShape.Prepare(owner.Data);
+        return R4CabinShape.HitsWindowPaneTight(owner.Root.transform.InverseTransformPoint(hit.point),.07f);
     }
 
     internal static bool IsCabinMountableWallCollider(AirshipAsset? owner,Collider? c)
@@ -72,6 +80,7 @@ public sealed partial class Mod
         CheckHullColliderBlocksWallMount(owner,c,ref blocked);
         if(blocked)return false;
         return name.StartsWith("COL_CAB_Wall_",StringComparison.Ordinal) ||
+               name.StartsWith("COL_CAB_Cockpit_WallAndWindshield",StringComparison.Ordinal) ||
                (name.StartsWith("R14 ",StringComparison.Ordinal) && c.transform.parent==owner.Root.transform);
     }
 
@@ -84,7 +93,11 @@ public sealed partial class Mod
         var localN=hull.InverseTransformDirection(n);
         if(Math.Abs(localN.y)>.48f)return false;
         R4CabinShape.Prepare(owner.Data);
-        return R4CabinShape.ContainsCabinCargo(hull.InverseTransformPoint(hit.point)) ||
+        var localPt=hull.InverseTransformPoint(hit.point);
+        if(hit.collider.name.StartsWith("COL_CAB_Cockpit_WallAndWindshield",StringComparison.Ordinal) &&
+           R4CabinShape.HitsWindowPaneTight(localPt,.07f))
+            return false;
+        return R4CabinShape.ContainsCabinCargo(localPt) ||
                R4CabinShape.ContainsCabinCargo(hull.InverseTransformPoint(hit.point+n*.03f));
     }
 
@@ -135,67 +148,199 @@ public sealed partial class Mod
         return true;
     }
 
-    static bool ApplyWallMountAlignment(GameObject root,Vector3 planePoint,Vector3 normal,bool allowFloorFallback)
+    static bool TryGetWallMountBackDistance(GameObject root,RaycastHit? hit,Vector3 planePoint,Vector3 normal,out float minBack)
+    {
+        var t=root.transform;
+        if(R14Furnishing.TryGetCustomWallMount(root,out _,out _,out var localBounds)){
+            var lo=localBounds.min;var hi=localBounds.max;
+            minBack=float.PositiveInfinity;
+            for(int c=0;c<8;c++){
+                var corner=new Vector3((c&1)==0?lo.x:hi.x,(c&2)==0?lo.y:hi.y,(c&4)==0?lo.z:hi.z);
+                float d=Vector3.Dot(t.TransformPoint(corner)-planePoint,normal);
+                if(d<minBack)minBack=d;
+            }
+            return float.IsFinite(minBack);
+        }
+        if(hit is {} vh && vh.collider!=null && root.GetComponent<DecorationItem>() is {} deco &&
+           deco.GetBestReferencePoint(vh) is {} refPt && refPt!=null){
+            minBack=Vector3.Dot(refPt.position-planePoint,normal);
+            if(float.IsFinite(minBack))return true;
+        }
+        return TryGetRenderOrCargoMinDistanceAlongNormal(root,planePoint,normal,out minBack);
+    }
+
+    static bool ApplyWallMountAlignment(GameObject root,RaycastHit? hit,Vector3 planePoint,Vector3 normal,bool allowFloorFallback,bool snapFlush=false)
     {
         var t=root.transform;
         bool changed=false;
         if(R14Furnishing.TryGetCustomWallMount(root,out var localOutward,out float yawOffset,out var localBounds)){
             if(AlignCustomWallOutward(t,localOutward,yawOffset,normal))changed=true;
-            if(PushBackOutOfPlane(t,localBounds,planePoint,normal))changed=true;
+            var lo=localBounds.min;var hi=localBounds.max;
+            float minBack=float.PositiveInfinity;
+            for(int c=0;c<8;c++){
+                var corner=new Vector3((c&1)==0?lo.x:hi.x,(c&2)==0?lo.y:hi.y,(c&4)==0?lo.z:hi.z);
+                float d=Vector3.Dot(t.TransformPoint(corner)-planePoint,normal);
+                if(d<minBack)minBack=d;
+            }
+            if(float.IsFinite(minBack)){
+                if(snapFlush){
+                    if(minBack<.0015f || (minBack>.0025f && minBack<=2.5f)){
+                        t.position+=normal*(.002f-minBack);
+                        changed=true;
+                    }
+                }else if(minBack<.002f){
+                    t.position+=normal*(.002f-minBack);
+                    changed=true;
+                }
+            }
             return changed;
         }
-        if(!allowFloorFallback && TryGetRenderOrCargoMinDistanceAlongNormal(root,planePoint,normal,out float minBack) && minBack<.002f){
-            t.position+=normal*(.002f-minBack);
-            return true;
+        if(!allowFloorFallback && TryGetWallMountBackDistance(root,hit,planePoint,normal,out float wallMinBack)){
+            if(snapFlush){
+                if(wallMinBack<.0015f || (wallMinBack>.0025f && wallMinBack<=2.5f)){
+                    t.position+=normal*(.0018f-wallMinBack);
+                    return true;
+                }
+            }else if(wallMinBack<.002f){
+                t.position+=normal*(.002f-wallMinBack);
+                return true;
+            }
         }
         return false;
     }
 
-    static bool PushBackOutOfPlane(Transform t,Bounds localBounds,Vector3 planePoint,Vector3 normal)
+    static Vector3 ResolveCabinWallPlanePoint(AirshipAsset owner,GameObject root,RaycastHit hit,Vector3 normal,bool isCustomWall)
     {
-        var lo=localBounds.min;var hi=localBounds.max;
-        float minBack=float.PositiveInfinity;
-        for(int c=0;c<8;c++){
-            var corner=new Vector3((c&1)==0?lo.x:hi.x,(c&2)==0?lo.y:hi.y,(c&4)==0?lo.z:hi.z);
-            float d=Vector3.Dot(t.TransformPoint(corner)-planePoint,normal);
-            if(d<minBack)minBack=d;
+        var hull=owner.Root.transform;
+        var localPt=hull.InverseTransformPoint(hit.point);
+        var localN=hull.InverseTransformDirection(normal);
+        if(localN.z<-.75f && localPt.z<-3.52f && hit.collider.name.StartsWith("COL_CAB_Wall_BedroomCross",StringComparison.Ordinal)){
+            localPt.z=-3.5567f;
+            return hull.TransformPoint(localPt);
         }
-        if(minBack<.002f && float.IsFinite(minBack)){
-            t.position+=normal*(.002f-minBack);
-            return true;
+        if(Math.Abs(localN.x)>.75f && localPt.y<=2.92f && Math.Abs(localPt.x)>3.75f){
+            Bounds? curShipBounds=TryGetWallPlacementShipBounds(owner,root,out var sb0) ? sb0 : null;
+            if(R4CabinShape.TryResolveSideWallMountAbsX(Math.Sign(localPt.x),localPt,curShipBounds,out float visAbsX)){
+                localPt.x=Math.Sign(localPt.x)*visAbsX;
+                return hull.TransformPoint(localPt);
+            }
         }
-        return false;
+        return hit.point;
     }
+
+    static readonly List<(float MinCorner,float CenterDist)> tiltedMeshScratch=new();
 
     static bool TryGetRenderOrCargoMinDistanceAlongNormal(GameObject root,Vector3 planePoint,Vector3 normal,out float minBack)
     {
-        minBack=float.PositiveInfinity;
+        float alignedMinBack=float.PositiveInfinity;
+        float allMinBack=float.PositiveInfinity;
+        tiltedMeshScratch.Clear();
         bool any=false;
-        foreach(var mf in root.GetComponentsInChildren<MeshFilter>()){
-            var mr=mf.GetComponent<MeshRenderer>();
-            if(mf.sharedMesh==null || mr==null || !mr.enabled)continue;
-            var mt=mf.transform;
-            var b=mf.sharedMesh.bounds;var lo=b.min;var hi=b.max;
+        void AccumulateBounds(Transform mt,Bounds b)
+        {
+            var lo=b.min;var hi=b.max;
+            float meshMin=float.PositiveInfinity;
             for(int c=0;c<8;c++){
                 var corner=new Vector3((c&1)==0?lo.x:hi.x,(c&2)==0?lo.y:hi.y,(c&4)==0?lo.z:hi.z);
                 float d=Vector3.Dot(mt.TransformPoint(corner)-planePoint,normal);
+                if(d<meshMin)meshMin=d;
+            }
+            if(!float.IsFinite(meshMin))return;
+            any=true;
+            if(meshMin<allMinBack)allMinBack=meshMin;
+            bool axisAligned=Math.Abs(Vector3.Dot(mt.right.normalized,normal))>=.94f ||
+                             Math.Abs(Vector3.Dot(mt.up.normalized,normal))>=.94f ||
+                             Math.Abs(Vector3.Dot(mt.forward.normalized,normal))>=.94f;
+            if(axisAligned){
+                if(meshMin<alignedMinBack)alignedMinBack=meshMin;
+            }else{
+                float centerDist=Vector3.Dot(mt.TransformPoint(b.center)-planePoint,normal);
+                tiltedMeshScratch.Add((meshMin,centerDist));
+            }
+        }
+        foreach(var mf in root.GetComponentsInChildren<MeshFilter>()){
+            var mr=mf.GetComponent<MeshRenderer>();
+            if(mf.sharedMesh==null || mr==null || !mr.enabled || mr.name.EndsWith("_Shadow",StringComparison.OrdinalIgnoreCase))continue;
+            AccumulateBounds(mf.transform,mf.sharedMesh.bounds);
+        }
+        foreach(var smr in root.GetComponentsInChildren<SkinnedMeshRenderer>()){
+            if(smr==null || !smr.enabled || smr.sharedMesh==null || smr.name.EndsWith("_Shadow",StringComparison.OrdinalIgnoreCase))continue;
+            var lb=smr.localBounds;
+            if(lb.size.sqrMagnitude<=1e-8f)continue;
+            AccumulateBounds(smr.rootBone!=null ? smr.rootBone : smr.transform,lb);
+        }
+        if(any){
+            if(float.IsFinite(alignedMinBack)){
+                minBack=alignedMinBack;
+                foreach(var (mMin,cDist) in tiltedMeshScratch){
+                    if(cDist<alignedMinBack+.01f && mMin<minBack)minBack=mMin;
+                }
+            }else{
+                minBack=allMinBack;
+            }
+            return float.IsFinite(minBack);
+        }
+        // Fallback to local OBB collider bounds before world AABB so rotated ships stay flush.
+        foreach(var c in root.GetComponentsInChildren<Collider>()){
+            if(c==null || !c.enabled || !c.gameObject.activeInHierarchy || c.isTrigger)continue;
+            if(c.TryCast<BoxCollider>() is {} bc && bc!=null && bc.size.sqrMagnitude>1e-8f)
+                AccumulateBounds(bc.transform,new Bounds(bc.center,bc.size));
+            else if(c.TryCast<MeshCollider>() is {} mc && mc!=null && mc.sharedMesh!=null)
+                AccumulateBounds(mc.transform,mc.sharedMesh.bounds);
+        }
+        if(any){
+            minBack=float.IsFinite(alignedMinBack) ? alignedMinBack : allMinBack;
+            return float.IsFinite(minBack);
+        }
+        minBack=float.PositiveInfinity;
+        var wb=CargoBounds(root);
+        if(wb.size.sqrMagnitude>0){
+            var lo=wb.min;var hi=wb.max;
+            for(int c=0;c<8;c++){
+                var corner=new Vector3((c&1)==0?lo.x:hi.x,(c&2)==0?lo.y:hi.y,(c&4)==0?lo.z:hi.z);
+                float d=Vector3.Dot(corner-planePoint,normal);
                 if(d<minBack)minBack=d;
             }
             any=true;
         }
-        if(!any){
-            var wb=CargoBounds(root);
-            if(wb.size.sqrMagnitude>0){
-                var lo=wb.min;var hi=wb.max;
-                for(int c=0;c<8;c++){
-                    var corner=new Vector3((c&1)==0?lo.x:hi.x,(c&2)==0?lo.y:hi.y,(c&4)==0?lo.z:hi.z);
-                    float d=Vector3.Dot(corner-planePoint,normal);
-                    if(d<minBack)minBack=d;
-                }
-                any=true;
-            }
-        }
         return any && float.IsFinite(minBack);
+    }
+
+    static bool EnsureColliderFrontProudOfWallHit(GameObject root,Vector3 hitPoint,Vector3 normal,float minProud=.0015f)
+    {
+        float maxFront=float.NegativeInfinity;
+        bool any=false;
+        foreach(var c in root.GetComponentsInChildren<Collider>()){
+            if(c==null || !c.enabled || c.isTrigger)continue;
+            if(c.TryCast<BoxCollider>() is {} bc && bc!=null && bc.size.sqrMagnitude>1e-8f){
+                var b=new Bounds(bc.center,bc.size);var lo=b.min;var hi=b.max;var ct=bc.transform;
+                for(int i=0;i<8;i++){
+                    var wp=ct.TransformPoint(new Vector3((i&1)==0?lo.x:hi.x,(i&2)==0?lo.y:hi.y,(i&4)==0?lo.z:hi.z));
+                    float d=Vector3.Dot(wp-hitPoint,normal);
+                    if(d>maxFront)maxFront=d;
+                }
+            }else if(c.TryCast<MeshCollider>() is {} mc && mc!=null && mc.sharedMesh!=null){
+                var b=mc.sharedMesh.bounds;var lo=b.min;var hi=b.max;var ct=mc.transform;
+                for(int i=0;i<8;i++){
+                    var wp=ct.TransformPoint(new Vector3((i&1)==0?lo.x:hi.x,(i&2)==0?lo.y:hi.y,(i&4)==0?lo.z:hi.z));
+                    float d=Vector3.Dot(wp-hitPoint,normal);
+                    if(d>maxFront)maxFront=d;
+                }
+            }else{
+                var b=c.bounds;var lo=b.min;var hi=b.max;
+                for(int i=0;i<8;i++){
+                    var wp=new Vector3((i&1)==0?lo.x:hi.x,(i&2)==0?lo.y:hi.y,(i&4)==0?lo.z:hi.z);
+                    float d=Vector3.Dot(wp-hitPoint,normal);
+                    if(d>maxFront)maxFront=d;
+                }
+            }
+            any=true;
+        }
+        if(any && float.IsFinite(maxFront) && maxFront<minProud){
+            root.transform.position+=normal*(minProud-maxFront);
+            return true;
+        }
+        return false;
     }
 
     static void CargoBeforeGhostedPositionValidation(PlayerManager __instance,RaycastHit __0)
@@ -214,24 +359,13 @@ public sealed partial class Mod
         var n=__0.normal.sqrMagnitude>1e-6f ? __0.normal.normalized : Vector3.forward;
         var planePoint=__0.point;
         var t=root.transform;
+        bool wallOnly=(__instance.m_PlaceRules & Il2CppTLD.Placement.PlaceMeshRules.AllowFloorPlacement)==0;
+        bool stage1SnapFlush=onCabinWall && IsCabinMountableWallHit(__0) && (hasCustomWall || wallOnly);
         // Orient custom wall mount first so its transformed Y/Z span matches how it hangs.
         bool changed=hasCustomWall && AlignCustomWallOutward(t,preOutward,preYaw,n);
-        if(onCabinWall && owner?.Root!=null){
-            var hull=owner.Root.transform;
-            var localPoint=hull.InverseTransformPoint(__0.point);
-            var localN=hull.InverseTransformDirection(n);
-            if(Math.Abs(localN.x)>.85f && localPoint.y<=2.92f && localPoint.z<=R4CabinShape.CockpitSideWallEnd && Math.Abs(localPoint.x)>4.05f){
-                float innerAbsX=TryGetWallPlacementShipBounds(owner,root,out var stage1Bounds)
-                    ? R4CabinShape.InnerSideWallAbsX(Math.Sign(localPoint.x),stage1Bounds.min.y,stage1Bounds.max.y,
-                        stage1Bounds.min.z,stage1Bounds.max.z,Math.Abs(localPoint.x))
-                    : R4CabinShape.InnerSideWallAbsX(localPoint,Math.Abs(localPoint.x));
-                if(innerAbsX<Math.Abs(localPoint.x)-.001f){
-                    localPoint.x=Math.Sign(localPoint.x)*innerAbsX;
-                    planePoint=hull.TransformPoint(localPoint);
-                }
-            }
-        }
-        if(ApplyWallMountAlignment(root,planePoint,n,allowFloorFallback:false))changed=true;
+        if(onCabinWall && owner?.Root!=null)
+            planePoint=ResolveCabinWallPlanePoint(owner,root,__0,n,hasCustomWall);
+        if(ApplyWallMountAlignment(root,__0,planePoint,n,allowFloorFallback:false,snapFlush:stage1SnapFlush))changed=true;
         else{
             float push=Vector3.Dot(planePoint-__0.point,n);
             if(push>.001f){
@@ -239,6 +373,7 @@ public sealed partial class Mod
                 changed=true;
             }
         }
+        if(stage1SnapFlush && EnsureColliderFrontProudOfWallHit(root,__0.point,n))changed=true;
         if(changed){
             SyncCarriedPlacementFollowers(__instance,t);
             Physics.SyncTransforms();
@@ -262,18 +397,37 @@ public sealed partial class Mod
             return init;
         }
         bool hasMesh=false;
-        foreach(var mf in root.GetComponentsInChildren<MeshFilter>()){
-            var mr=mf.GetComponent<MeshRenderer>();
-            if(mf.sharedMesh==null || mr==null || !mr.enabled)continue;
-            var m=toShip*mf.transform.localToWorldMatrix;
-            var b=mf.sharedMesh.bounds;var lo=b.min;var hi=b.max;
+        Bounds acc=default;
+        void EncapsulateShipBounds(Matrix4x4 m,Bounds b)
+        {
+            var lo=b.min;var hi=b.max;
             for(int c=0;c<8;c++){
                 var pt=m.MultiplyPoint3x4(new Vector3((c&1)==0?lo.x:hi.x,(c&2)==0?lo.y:hi.y,(c&4)==0?lo.z:hi.z));
-                if(!hasMesh){shipBounds=new Bounds(pt,Vector3.zero);hasMesh=true;}
-                else shipBounds.Encapsulate(pt);
+                if(!hasMesh){acc=new Bounds(pt,Vector3.zero);hasMesh=true;}
+                else acc.Encapsulate(pt);
             }
         }
-        if(hasMesh)return true;
+        foreach(var mf in root.GetComponentsInChildren<MeshFilter>()){
+            var mr=mf.GetComponent<MeshRenderer>();
+            if(mf.sharedMesh==null || mr==null || !mr.enabled || mr.name.EndsWith("_Shadow",StringComparison.OrdinalIgnoreCase))continue;
+            EncapsulateShipBounds(toShip*mf.transform.localToWorldMatrix,mf.sharedMesh.bounds);
+        }
+        foreach(var smr in root.GetComponentsInChildren<SkinnedMeshRenderer>()){
+            if(smr==null || !smr.enabled || smr.sharedMesh==null || smr.name.EndsWith("_Shadow",StringComparison.OrdinalIgnoreCase))continue;
+            var lb=smr.localBounds;
+            if(lb.size.sqrMagnitude<=1e-8f)continue;
+            var bt=smr.rootBone!=null ? smr.rootBone : smr.transform;
+            EncapsulateShipBounds(toShip*bt.localToWorldMatrix,lb);
+        }
+        if(hasMesh){shipBounds=acc;return true;}
+        foreach(var col in root.GetComponentsInChildren<Collider>()){
+            if(col==null || !col.enabled || !col.gameObject.activeInHierarchy || col.isTrigger)continue;
+            if(col.TryCast<BoxCollider>() is {} bc && bc!=null && bc.size.sqrMagnitude>1e-8f)
+                EncapsulateShipBounds(toShip*bc.transform.localToWorldMatrix,new Bounds(bc.center,bc.size));
+            else if(col.TryCast<MeshCollider>() is {} mc && mc!=null && mc.sharedMesh!=null)
+                EncapsulateShipBounds(toShip*mc.transform.localToWorldMatrix,mc.sharedMesh.bounds);
+        }
+        if(hasMesh){shipBounds=acc;return true;}
         var wb=CargoBounds(root);
         if(wb.size.sqrMagnitude<=0)return false;
         var wlo=wb.min;var whi=wb.max;
@@ -413,12 +567,18 @@ public sealed partial class Mod
                    name.StartsWith("COL_CAB_Wall_StarboardWindowBand",StringComparison.Ordinal) ||
                    name.StartsWith("COL_CAB_Wall_PortShoulder",StringComparison.Ordinal) ||
                    name.StartsWith("COL_CAB_Wall_StarboardShoulder",StringComparison.Ordinal) ||
-                   name.StartsWith("COL_CAB_Wall_BedroomLong",StringComparison.Ordinal)){
+                   name.StartsWith("COL_CAB_Wall_BedroomLong",StringComparison.Ordinal) ||
+                   name.StartsWith("COL_CAB_Cockpit_WallAndWindshield",StringComparison.Ordinal)){
                     if(!sideWallHit && OverlapsConflictBounds(c))return true;
                     continue;
                 }
-                if(name.StartsWith("R14 ",StringComparison.Ordinal) && IsR14WallColliderName(name)){
-                    if(ColliderRoomProtrusion(owner,c,vh.point,wn)<=.22f)continue;
+                if(name.StartsWith("R14 ",StringComparison.Ordinal) && c.transform.parent==owner.Root.transform){
+                    if(sideWallHit && hasShipItemBounds && shipItemBounds.max.y<=2.90f &&
+                       TryGetColliderShipBounds(owner,c,out var r14Side) &&
+                       ((localHitNormal.x<0f && r14Side.min.x>3.30f) || (localHitNormal.x>0f && r14Side.max.x<-3.30f)))
+                        continue;
+                    float maxCoplanar=IsR14WallColliderName(name) ? .22f : .08f;
+                    if(ColliderRoomProtrusion(owner,c,vh.point,wn)<=maxCoplanar)continue;
                     if(OverlapsConflictBounds(c))return true;
                     continue;
                 }
@@ -484,14 +644,84 @@ public sealed partial class Mod
 
     static bool CanValidateCabinWallMount(PlayerManager pm,AirshipAsset owner,GameObject root,RaycastHit? hit,bool overlapsDoor)
     {
-        if(overlapsDoor || hit is not {} vh || vh.collider==null || !IsCabinMountableWallCollider(owner,vh.collider) || !PlayerManager.IsWall(vh))
+        if(overlapsDoor || hit is not {} vh || vh.collider==null || !IsCabinMountableWallHit(vh) || !PlayerManager.IsWall(vh))
             return false;
-        if(pm.ObjectToPlaceOverlapsWithInteractiveProp())return false;
-        if(!TryGetWallPlacementShipBounds(owner,root,out var shipBounds))return false;
         R4CabinShape.Prepare(owner.Data);
+        var wn=vh.normal.sqrMagnitude>1e-6f ? vh.normal.normalized : Vector3.forward;
+        bool isCustomWall=R14Furnishing.TryGetCustomWallMount(root,out _,out _,out _);
+        var wallPlanePt=ResolveCabinWallPlanePoint(owner,root,vh,wn,isCustomWall);
+        // Never mark a wall item Valid (green) while floating off the wall plane or buried behind it.
+        if(!TryGetWallMountBackDistance(root,vh,wallPlanePt,wn,out float backDist) || backDist<-.015f || backDist>.030f)
+            return false;
+        if(!TryGetWallPlacementShipBounds(owner,root,out var shipBounds))return false;
+        var localHit=owner.Root.transform.InverseTransformPoint(vh.point);
+        var localN=owner.Root.transform.InverseTransformDirection(wn);
+        if(localHit.y<shipBounds.min.y-.15f || localHit.y>shipBounds.max.y+.15f)return false;
+        if(Math.Abs(localN.x)>.6f && (localHit.z<shipBounds.min.z-.15f || localHit.z>shipBounds.max.z+.15f))return false;
+        if(Math.Abs(localN.z)>.6f && (localHit.x<shipBounds.min.x-.15f || localHit.x>shipBounds.max.x+.15f))return false;
+        if(pm.ObjectToPlaceOverlapsWithInteractiveProp())return false;
         if(!R4CabinShape.ContainsCabinCargo(shipBounds.center))return false;
         if(shipBounds.min.y<R4CabinShape.FloorAt(shipBounds.center)-.015f || shipBounds.max.y>4.72f)return false;
+        if(Math.Abs(localN.x)>.6f){
+            float signX=localHit.x<0f ? -1f : 1f;
+            if(R4CabinShape.OverlapsSideWallSteelRib(signX,shipBounds))return false;
+            if(R4CabinShape.OverlapsSideWallWindowOpening(signX,shipBounds))return false;
+        }
         return !HasCabinWallMountConflict(owner,root,vh);
+    }
+
+    static bool FitsCabinWallMount(AirshipAsset owner,GameObject root,RaycastHit hit)
+    {
+        if(!IsCabinMountableWallHit(hit))return false;
+        var wn=hit.normal.sqrMagnitude>1e-6f ? hit.normal.normalized : Vector3.forward;
+        bool isCustomWall=R14Furnishing.TryGetCustomWallMount(root,out _,out _,out _);
+        var wallPlanePt=ResolveCabinWallPlanePoint(owner,root,hit,wn,isCustomWall);
+        if(!TryGetWallMountBackDistance(root,hit,wallPlanePt,wn,out float bd) || bd<-.02f || bd>.035f)return false;
+        if(!TryGetWallPlacementShipBounds(owner,root,out var sb))return false;
+        var localHit=owner.Root.transform.InverseTransformPoint(hit.point);
+        var localN=owner.Root.transform.InverseTransformDirection(wn);
+        if(localHit.y<sb.min.y-.15f || localHit.y>sb.max.y+.15f)return false;
+        if(Math.Abs(localN.x)>.6f && (localHit.z<sb.min.z-.15f || localHit.z>sb.max.z+.15f))return false;
+        if(Math.Abs(localN.z)>.6f && (localHit.x<sb.min.x-.15f || localHit.x>sb.max.x+.15f))return false;
+        return true;
+    }
+
+    static bool HasNonWallFloorSupport(AirshipAsset owner,GameObject root,Collider aimedWall)
+    {
+        var bounds=CargoBounds(root);
+        var b=bounds.center;var e=bounds.extents;var item=root.transform;
+        var hull=owner.Root.transform;
+        var bottom=new Vector3(b.x,bounds.min.y+.09f,b.z);
+        for(int i=-1;i<4;i++){
+            if(i>=0 && e.x+e.z<=.06f)break;
+            var offset=i<0 ? Vector3.zero : new Vector3((i%2==0?-1:1)*e.x*.78f,0,(i<2?-1:1)*e.z*.78f);
+            foreach(var hit in Physics.RaycastAll(new Ray(bottom+offset,Vector3.down),.14f,~0,QueryTriggerInteraction.Ignore)){
+                var c=hit.collider;
+                if(c==null || c==aimedWall || IsCabinMountableWallCollider(owner,c) || IsCabinWindowCollider(c) ||
+                   c.name.StartsWith("COL_EXT_",StringComparison.Ordinal))
+                    continue;
+                if(hull.InverseTransformDirection(hit.normal).y<.55f)continue;
+                if(ClassifyCargoSurface(item,c,hit.distance) is {Aboard:true})
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    static bool FitsDualCabinWallIntent(AirshipAsset owner,GameObject root,RaycastHit hit)
+    {
+        if(!IsCabinMountableWallHit(hit))return false;
+        var wn=hit.normal.sqrMagnitude>1e-6f ? hit.normal.normalized : Vector3.forward;
+        if(HasNonWallFloorSupport(owner,root,hit.collider))return false;
+        var wallPlanePt=ResolveCabinWallPlanePoint(owner,root,hit,wn,isCustomWall:false);
+        if(!TryGetWallMountBackDistance(root,hit,wallPlanePt,wn,out float bd) || bd<-.18f || bd>.60f)return false;
+        if(!TryGetWallPlacementShipBounds(owner,root,out var sb))return false;
+        var localHit=owner.Root.transform.InverseTransformPoint(hit.point);
+        var localN=owner.Root.transform.InverseTransformDirection(wn);
+        if(localHit.y<sb.min.y-.20f || localHit.y>sb.max.y+.20f)return false;
+        if(Math.Abs(localN.x)>.6f && (localHit.z<sb.min.z-.20f || localHit.z>sb.max.z+.20f))return false;
+        if(Math.Abs(localN.z)>.6f && (localHit.x<sb.min.x-.20f || localHit.x>sb.max.x+.20f))return false;
+        return true;
     }
 
     static void CargoAfterPositionCheck(PlayerManager __instance,ref MeshLocationCategory __result)
@@ -513,35 +743,19 @@ public sealed partial class Mod
         bool isCustomWall=R14Furnishing.TryGetCustomWallMount(root,out _,out _,out _);
         bool aimingCabinWall=canWall && hit is {} awh && awh.collider!=null && owner.Owns(awh.collider) &&
             !IsCabinWindowCollider(awh.collider) && PlayerManager.IsWall(awh) &&
-            (wallOnly || isCustomWall || FitsPlacementFace(CargoBounds(root),awh,allowWall:true));
+            (wallOnly || isCustomWall || FitsDualCabinWallIntent(owner,root,awh));
         if((wallOnly || isCustomWall || aimingCabinWall) && !IsCabinWindowCollider(hit?.collider)){
             bool stage2Adjusted=false;
+            bool snapFlush=false;
             if(hit is {} wh && wh.collider!=null && owner.Owns(wh.collider) &&
-                PlayerManager.IsWall(wh) && wh.normal.sqrMagnitude>1e-6f){
-                if(ApplyWallMountAlignment(root,wh.point,wh.normal.normalized,allowFloorFallback:false))
+                IsCabinMountableWallHit(wh) && PlayerManager.IsWall(wh) && wh.normal.sqrMagnitude>1e-6f){
+                var wn=wh.normal.normalized;
+                snapFlush=isCustomWall || wallOnly || aimingCabinWall;
+                var wallPlanePt=ResolveCabinWallPlanePoint(owner,root,wh,wn,isCustomWall);
+                if(ApplyWallMountAlignment(root,wh,wallPlanePt,wn,allowFloorFallback:false,snapFlush:snapFlush))
                     stage2Adjusted=true;
-            }
-            if(stage2Adjusted)Physics.SyncTransforms();
-            if(TryGetWallPlacementShipBounds(owner,root,out var shipBounds)){
-                var lc=shipBounds.center;
-                float signX=Math.Abs(shipBounds.max.x)>=Math.Abs(shipBounds.min.x) ? 1f : -1f;
-                float maxOutwardAbsX=signX>0 ? shipBounds.max.x : -shipBounds.min.x;
-                if(lc.z>=-12.65f && lc.z<=R4CabinShape.CockpitSideWallEnd && lc.y>=.05f && lc.y<=2.92f && maxOutwardAbsX>=4.05f){
-                    bool sideWallFacing=hit is {} h && Math.Abs(owner.Root.transform.InverseTransformDirection(h.normal).x)>.6f;
-                    if(!sideWallFacing && R14Furnishing.TryGetCustomWallMount(root,out var outward,out _,out _))
-                        sideWallFacing=Math.Abs(owner.Root.transform.InverseTransformDirection(root.transform.rotation*outward).x)>.6f;
-                    if(!sideWallFacing)
-                        sideWallFacing=shipBounds.size.x<shipBounds.size.z;
-                    if(sideWallFacing){
-                        float innerAbsX=R4CabinShape.InnerSideWallAbsX(signX,shipBounds.min.y,shipBounds.max.y,
-                            shipBounds.min.z,shipBounds.max.z,maxOutwardAbsX+.01f);
-                        if(maxOutwardAbsX>innerAbsX-.0015f){
-                            float nudge=maxOutwardAbsX-(innerAbsX-.002f);
-                            root.transform.position+=owner.Root.transform.TransformVector(new Vector3(-signX*nudge,0f,0f));
-                            stage2Adjusted=true;
-                        }
-                    }
-                }
+                if(snapFlush && EnsureColliderFrontProudOfWallHit(root,wh.point,wn))
+                    stage2Adjusted=true;
             }
             if(stage2Adjusted){
                 SyncCarriedPlacementFollowers(__instance,root.transform);
@@ -549,6 +763,8 @@ public sealed partial class Mod
             }
             bool isDecor=__instance.m_ObjectToPlaceDecorationItem!=null;
             bool overlapsDoor=isDecor && __instance.DecorationToPlaceOverlapsDoors(true);
+            bool scLift=false;
+            CheckScPlusLiftRestrictionsActive(__instance,ref scLift);
             if(overlapsDoor){
                 __result=MeshLocationCategory.Invalid;
                 __instance.m_MeshLocationCategory=MeshLocationCategory.Invalid;
@@ -556,23 +772,29 @@ public sealed partial class Mod
             }else if(aimingCabinWall){
                 bool validCabinMount=CanValidateCabinWallMount(__instance,owner,root,hit,overlapsDoor);
                 if(!validCabinMount){
-                    __result=MeshLocationCategory.Invalid;
-                    __instance.m_MeshLocationCategory=MeshLocationCategory.Invalid;
-                    if(OptionalDockingControlsValidity)SetOptionalDockingNoRoom(true);
-                }else if(__result==MeshLocationCategory.Invalid || (OptionalDockingControlsValidity && OptionalDockingNoRoom)){
+                    if(!scLift){
+                        __result=MeshLocationCategory.Invalid;
+                        __instance.m_MeshLocationCategory=MeshLocationCategory.Invalid;
+                        if(OptionalDockingControlsValidity)SetOptionalDockingNoRoom(true);
+                    }
+                }else if(__result>=MeshLocationCategory.Invalid || (OptionalDockingControlsValidity && OptionalDockingNoRoom)){
                     if(OptionalDockingControlsValidity)SetOptionalDockingNoRoom(false);
-                    __result=MeshLocationCategory.Valid;
-                    __instance.m_MeshLocationCategory=MeshLocationCategory.Valid;
+                    if(__result>=MeshLocationCategory.Invalid){
+                        __result=MeshLocationCategory.Valid;
+                        __instance.m_MeshLocationCategory=MeshLocationCategory.Valid;
+                    }
                 }
             }else if(stage2Adjusted){
                 if(OptionalDockingControlsValidity){
                     if(OptionalDockingNoRoom && !overlapsDoor && hit is {} dvh && dvh.collider!=null &&
                         PlayerManager.IsWall(dvh) && OptionalPlacementBlockedReason(__instance,root.transform,isDecor)==null){
                         SetOptionalDockingNoRoom(false);
-                        __result=MeshLocationCategory.Valid;
-                        __instance.m_MeshLocationCategory=MeshLocationCategory.Valid;
+                        if(__result>=MeshLocationCategory.Invalid){
+                            __result=MeshLocationCategory.Valid;
+                            __instance.m_MeshLocationCategory=MeshLocationCategory.Valid;
+                        }
                     }
-                }else if(__result==MeshLocationCategory.Invalid && CanValidatePostNudgeVanilla(__instance,root,hit,overlapsDoor)){
+                }else if(__result>=MeshLocationCategory.Invalid && CanValidatePostNudgeVanilla(__instance,root,hit,overlapsDoor)){
                     __result=MeshLocationCategory.Valid;
                     __instance.m_MeshLocationCategory=MeshLocationCategory.Valid;
                 }
@@ -612,7 +834,7 @@ public sealed partial class Mod
         // farther along the same plane or when a plug-in used a different hit.
         bool wallOnly=allowWall && IsWallOnlyCargo(root);
         CargoContact? observed=null;
-        if(hit is {} preview && FitsPlacementFace(bounds,preview,allowWall))
+        if(hit is {} preview && (FitsPlacementFace(bounds,preview,allowWall) || (allowWall && FitsCabinWallMount(owner,root,preview))))
             observed=ClassifyCargoSurface(item,preview.collider,preview.distance);
         if(allowWall && (observed==null || observed is not {Aboard:true} && wallOnly))
             observed=WallContact(root,bounds)??observed;
@@ -652,8 +874,9 @@ public sealed partial class Mod
         var half=bounds.extents;
         var d=bounds.center-hit.point;
         float maxGap=allowWall && Math.Abs(localN.y)<=.50f ? .26f : .12f;
+        float minGap=allowWall && Math.Abs(localN.y)<=.50f ? -.18f : -.12f;
         float gap=Vector3.Dot(d,n)-(half.x*Math.Abs(n.x)+half.y*Math.Abs(n.y)+half.z*Math.Abs(n.z));
-        return gap>=-.12f && gap<=maxGap &&
+        return gap>=minGap && gap<=maxGap &&
             Math.Abs(d.x)<=half.x+maxGap && Math.Abs(d.y)<=half.y+maxGap && Math.Abs(d.z)<=half.z+maxGap;
     }
 

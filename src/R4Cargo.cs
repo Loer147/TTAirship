@@ -212,15 +212,34 @@ public sealed partial class Mod
         var toLocal=t.worldToLocalMatrix;
         bool hasLocal=false;
         Bounds local=default;
-        foreach(var mf in root.GetComponentsInChildren<MeshFilter>()){
-            var mr=mf.GetComponent<MeshRenderer>();
-            if(mf.sharedMesh==null || mr==null || !mr.enabled)continue;
-            var m=toLocal*mf.transform.localToWorldMatrix;
-            var mb=mf.sharedMesh.bounds;var lo=mb.min;var hi=mb.max;
+        void EncapsulateLocalBounds(Matrix4x4 m,Bounds mb)
+        {
+            var lo=mb.min;var hi=mb.max;
             for(int c=0;c<8;c++){
                 var pt=m.MultiplyPoint3x4(new Vector3((c&1)==0?lo.x:hi.x,(c&2)==0?lo.y:hi.y,(c&4)==0?lo.z:hi.z));
                 if(!hasLocal){local=new Bounds(pt,Vector3.zero);hasLocal=true;}
                 else local.Encapsulate(pt);
+            }
+        }
+        foreach(var mf in root.GetComponentsInChildren<MeshFilter>()){
+            var mr=mf.GetComponent<MeshRenderer>();
+            if(mf.sharedMesh==null || mr==null || !mr.enabled || mr.name.EndsWith("_Shadow",StringComparison.OrdinalIgnoreCase))continue;
+            EncapsulateLocalBounds(toLocal*mf.transform.localToWorldMatrix,mf.sharedMesh.bounds);
+        }
+        foreach(var smr in root.GetComponentsInChildren<SkinnedMeshRenderer>()){
+            if(smr==null || !smr.enabled || smr.sharedMesh==null || smr.name.EndsWith("_Shadow",StringComparison.OrdinalIgnoreCase))continue;
+            var lb=smr.localBounds;
+            if(lb.size.sqrMagnitude<=1e-8f)continue;
+            var bt=smr.rootBone!=null ? smr.rootBone : smr.transform;
+            EncapsulateLocalBounds(toLocal*bt.localToWorldMatrix,lb);
+        }
+        if(!hasLocal){
+            foreach(var col in root.GetComponentsInChildren<Collider>()){
+                if(col==null || !col.enabled || !col.gameObject.activeInHierarchy || col.isTrigger)continue;
+                if(col.TryCast<BoxCollider>() is {} bc && bc!=null && bc.size.sqrMagnitude>1e-8f)
+                    EncapsulateLocalBounds(toLocal*bc.transform.localToWorldMatrix,new Bounds(bc.center,bc.size));
+                else if(col.TryCast<MeshCollider>() is {} mc && mc!=null && mc.sharedMesh!=null)
+                    EncapsulateLocalBounds(toLocal*mc.transform.localToWorldMatrix,mc.sharedMesh.bounds);
             }
         }
         if(hasLocal){

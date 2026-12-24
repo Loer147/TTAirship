@@ -12,7 +12,24 @@ internal static class R4CabinShape
     const float CoreHalfWidth=4.2765f;
     const int YBands=10,ZBands=40;
     static AssetData? prepared;
-    static Face[][] shell=Array.Empty<Face[]>(),panes=Array.Empty<Face[]>(),sideVisuals=Array.Empty<Face[]>();
+    static Face[][] shell=Array.Empty<Face[]>(),panes=Array.Empty<Face[]>(),sideVisuals=Array.Empty<Face[]>(),linerVisuals=Array.Empty<Face[]>();
+    static (Vector3 A,Vector3 B,Vector3 C)[] paneTris=Array.Empty<(Vector3,Vector3,Vector3)>();
+
+    readonly record struct SideWallRib(float FlangeAbsX,float FlangeZLo,float FlangeZHi,float WebZLo,float WebZHi,float YMin);
+    static readonly SideWallRib[] SideWallRibs={
+        new(4.100f,-8.555f,-8.342f,-8.556f,-8.341f,.55f),
+        new(4.121f,-3.255f,-3.116f,-3.294f,-3.062f,.05f),
+        new(4.121f, 1.846f, 1.986f, 1.808f, 2.024f,.05f),
+        new(4.121f, 7.135f, 7.275f, 7.097f, 7.313f,.05f),
+        new(4.128f,15.399f,15.539f,15.399f,15.539f,.05f),
+    };
+    readonly record struct SideWindowRect(float YLo,float YHi,float ZLo,float ZHi);
+    static readonly SideWindowRect[] SideWindows={
+        new(1.3956f,2.1761f, 7.5530f,12.1819f),
+        new(1.3955f,2.1254f, 2.2553f, 6.8572f),
+        new(.5021f, 2.5256f,-3.0648f, 1.5993f),
+        new(1.7894f,2.5167f,-8.2972f,-3.7268f),
+    };
     internal static Bounds Envelope {get;}=new(new Vector3(0,(Roof-.008f)*.5f,(Nose+Aft)*.5f),
         new Vector3(11.09f,Roof+.008f,Nose-Aft));
 
@@ -29,14 +46,16 @@ internal static class R4CabinShape
             vy=(a.z-b.z)/det;vz=(b.y-a.y)/det;
             dxB=b.x-a.x;dxC=c.x-a.x;
         }
-        internal bool Intersects(Vector3 p,out float wall)
+        internal bool IntersectsRaw(Vector3 p,out float wall)
         {
             var y=p.y-a.y;var z=p.z-a.z;
             var u=uy*y+uz*z;var v=vy*y+vz*z;
             if(u<-.00003f || v<-.00003f || u+v>1.00003f){wall=0;return false;}
             wall=a.x+u*dxB+v*dxC;
-            return p.x<0 ? wall<=0 : wall>=0;
+            return true;
         }
+        internal bool Intersects(Vector3 p,out float wall)
+            => IntersectsRaw(p,out wall) && (p.x<0 ? wall<=0 : wall>=0);
     }
     internal static void Prepare(AssetData data)
     {
@@ -48,8 +67,11 @@ internal static class R4CabinShape
         shell=BuildIndex(walls,pivots);
         // The simplified windshield collider is set back from the visible
         // curved panes. Within each visible pane its rendered surface wins.
-        panes=BuildIndex(data.Meshes.Where(m=>m.Material=="原窗洞单层镶玻璃"),pivots);
-        sideVisuals=BuildSideVisualIndex();
+        var glassMeshes=data.Meshes.Where(m=>m.Material=="原窗洞单层镶玻璃").ToArray();
+        panes=BuildIndex(glassMeshes,pivots);
+        paneTris=BuildGlassTriangles(glassMeshes,pivots);
+        sideVisuals=BuildSideVisualIndex(IsSideWallVisualPiece);
+        linerVisuals=BuildSideVisualIndex(IsFlatSideWallLinerPiece);
         R4FlightLayers.PrepareHullEnvelope(data);
         prepared=data;
     }
@@ -60,12 +82,15 @@ internal static class R4CabinShape
         || name.Contains("左舷整面马赛克",StringComparison.Ordinal)
         || name=="窗楣 · 卧室左舷"
         || name=="R8 · 卧室床头原艇铆接弯梁";
-    static Face[][] BuildSideVisualIndex()
+    static bool IsFlatSideWallLinerPiece(string name)
+        => name.Contains("依隔断分色内衬",StringComparison.Ordinal)
+        || name.Contains("左舷整面马赛克",StringComparison.Ordinal);
+    static Face[][] BuildSideVisualIndex(Func<string,bool> predicate)
     {
         var temp=new List<Face>[YBands*ZBands];
         var art=R14Interior.Art.Value;
         foreach(var piece in art.Fixed){
-            if(piece.Door || !IsSideWallVisualPiece(piece.Name))continue;
+            if(piece.Door || !predicate(piece.Name))continue;
             foreach(var partId in piece.Parts){
                 if(!art.Meshes.TryGetValue(partId,out var c))continue;
                 var points=new Vector3[c.Vertices.Length/3];
@@ -73,8 +98,10 @@ internal static class R4CabinShape
                     points[j]=new Vector3(c.Vertices[3*j],c.Vertices[3*j+1],c.Vertices[3*j+2]);
                 for(int j=0;j<c.Triangles.Length;j+=3){
                     var a=points[c.Triangles[j]];var b=points[c.Triangles[j+1]];var d=points[c.Triangles[j+2]];
-                    if(Math.Abs(a.x)<4.06f || Math.Abs(b.x)<4.06f || Math.Abs(d.x)<4.06f)continue;
-                    if(Math.Max(a.z,Math.Max(b.z,d.z))>CockpitSideWallEnd)continue;
+                    float maxZ=Math.Max(a.z,Math.Max(b.z,d.z));
+                    if(maxZ>20.6f)continue;
+                    float minAbsX=maxZ>16.2f ? 3.80f : 4.06f;
+                    if(Math.Abs(a.x)<minAbsX || Math.Abs(b.x)<minAbsX || Math.Abs(d.x)<minAbsX)continue;
                     var normal=Vector3.Cross(b-a,d-a);
                     float normSq=normal.sqrMagnitude;
                     if(normSq<1e-12f || Math.Abs(normal.x)/Mathf.Sqrt(normSq)<.75f)continue;
@@ -178,6 +205,144 @@ internal static class R4CabinShape
         return false;
     }
 
+    static (Vector3 A,Vector3 B,Vector3 C)[] BuildGlassTriangles(IEnumerable<MeshData> meshes,Dictionary<string,Vector3> pivots)
+    {
+        var list=new List<(Vector3,Vector3,Vector3)>();
+        foreach(var m in meshes){
+            Vector3 pivot=default;
+            if(!string.IsNullOrEmpty(m.Node))pivots.TryGetValue(m.Node,out pivot);
+            var pts=new Vector3[m.Vertices.Length/3];
+            for(int j=0;j<pts.Length;j++)
+                pts[j]=pivot+new Vector3(m.Vertices[3*j],m.Vertices[3*j+1],m.Vertices[3*j+2]);
+            for(int j=0;j+2<m.Triangles.Length;j+=3)
+                list.Add((pts[m.Triangles[j]],pts[m.Triangles[j+1]],pts[m.Triangles[j+2]]));
+        }
+        return list.ToArray();
+    }
+
+    static float PointToTriangleDistSq(Vector3 p,Vector3 a,Vector3 b,Vector3 c)
+    {
+        var ab=b-a;var ac=c-a;var ap=p-a;
+        float d1=Vector3.Dot(ab,ap),d2=Vector3.Dot(ac,ap);
+        if(d1<=0f && d2<=0f)return ap.sqrMagnitude;
+        var bp=p-b;float d3=Vector3.Dot(ab,bp),d4=Vector3.Dot(ac,bp);
+        if(d3>=0f && d4<=d3)return bp.sqrMagnitude;
+        float vc=d1*d4-d3*d2;
+        if(vc<=0f && d1>=0f && d3<=0f){float v=d1/(d1-d3);return (p-(a+ab*v)).sqrMagnitude;}
+        var cp=p-c;float d5=Vector3.Dot(ab,cp),d6=Vector3.Dot(ac,cp);
+        if(d6>=0f && d5<=d6)return cp.sqrMagnitude;
+        float vb=d5*d2-d1*d6;
+        if(vb<=0f && d2>=0f && d6<=0f){float w=d2/(d2-d6);return (p-(a+ac*w)).sqrMagnitude;}
+        float va=d3*d6-d5*d4;
+        if(va<=0f && (d4-d3)>=0f && (d5-d6)>=0f){float w=(d4-d3)/((d4-d3)+(d5-d6));return (p-(b+(c-b)*w)).sqrMagnitude;}
+        float denom=1f/(va+vb+vc);
+        return (p-(a+ab*(vb*denom)+ac*(vc*denom))).sqrMagnitude;
+    }
+
+    internal static bool HitsWindowPane(Vector3 p)
+        => HitsWindowPaneTight(p,.18f);
+
+    internal static bool HitsWindowPaneTight(Vector3 p,float maxDist)
+    {
+        if(paneTris.Length==0 || p.z<Aft || p.z>Nose+.25f)return false;
+        float maxDistSq=maxDist*maxDist;
+        for(int i=0;i<paneTris.Length;i++){
+            var t=paneTris[i];
+            if(PointToTriangleDistSq(p,t.A,t.B,t.C)<=maxDistSq)return true;
+        }
+        return false;
+    }
+
+    internal static bool OverlapsSideWallSteelRib(float signX,Bounds shipBounds)
+    {
+        float outerAbsX=signX>0 ? shipBounds.max.x : -shipBounds.min.x;
+        foreach(var rib in SideWallRibs){
+            if(outerAbsX>rib.FlangeAbsX+.012f &&
+               shipBounds.max.y>rib.YMin+.02f && shipBounds.min.y<2.64f &&
+               shipBounds.max.z>rib.WebZLo+.012f && shipBounds.min.z<rib.WebZHi-.012f)
+                return true;
+        }
+        return false;
+    }
+
+    internal static bool OverlapsSideWallWindowOpening(float signX,Bounds shipBounds)
+    {
+        float outerAbsX=signX>0 ? shipBounds.max.x : -shipBounds.min.x;
+        if(outerAbsX>4.20f){
+            foreach(var w in SideWindows){
+                if(shipBounds.max.y>w.YLo+.02f && shipBounds.min.y<w.YHi-.02f &&
+                   shipBounds.max.z>w.ZLo+.02f && shipBounds.min.z<w.ZHi-.02f)
+                    return true;
+            }
+        }
+        if(shipBounds.max.z>16.95f && shipBounds.max.y>.84f){
+            float yLo=Math.Min(shipBounds.min.y+.03f,shipBounds.center.y);
+            float yHi=Math.Max(shipBounds.max.y-.03f,shipBounds.center.y);
+            float zLo=Math.Max(16.95f,Math.Min(shipBounds.min.z+.03f,shipBounds.max.z-.03f));
+            float zHi=Math.Max(zLo,shipBounds.max.z-.03f);
+            for(int iy=0;iy<=4;iy++){
+                float sy=yLo+(yHi-yLo)*iy*.25f;
+                for(int iz=0;iz<=4;iz++){
+                    float sz=zLo+(zHi-zLo)*iz*.25f;
+                    var sample=new Vector3(signX*outerAbsX,sy,sz);
+                    if(HitsWindowPaneTight(sample,.055f))
+                        return true;
+                    if(panes.Length>0 && sy>=.0078f && sy<=Roof-.0005f && sz>=Aft && sz<=Nose){
+                        int cell=YBin(sy)*ZBands+ZBin(sz);
+                        foreach(var face in panes[cell]){
+                            if(face.Intersects(sample,out var wx) && outerAbsX>=Math.Abs(wx)-.055f)
+                                return true;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    internal static bool TryResolveSideWallMountAbsX(float signX,Vector3 localAim,Bounds? shipBounds,out float targetAbsX)
+    {
+        targetAbsX=0f;
+        if(linerVisuals.Length==0 || Math.Abs(signX)<1e-4f || localAim.z<Aft || localAim.z>20.6f || HitsWindowPaneTight(localAim,.07f))
+            return false;
+        // Narrow plaques aimed directly onto a vertical steel beam can mount flush on its inner flange.
+        foreach(var rib in SideWallRibs){
+            if(localAim.y>=rib.YMin && localAim.y<=2.86f &&
+               localAim.z>=rib.FlangeZLo-.015f && localAim.z<=rib.FlangeZHi+.015f){
+                if(shipBounds is {} sb && sb.min.z>=rib.WebZLo-.045f && sb.max.z<=rib.WebZHi+.045f){
+                    targetAbsX=rib.FlangeAbsX;
+                    return true;
+                }
+                break;
+            }
+        }
+        float aimYMax=Math.Max(.0078f,localAim.y<2.65f ? Math.Min(localAim.y+.025f,2.65f) : Math.Min(localAim.y+.025f,Roof-.0005f));
+        float aimYLo=Math.Clamp(localAim.y-.025f,.0078f,aimYMax);
+        float aimYHi=Math.Clamp(aimYMax,aimYLo,Roof-.0005f);
+        float aimZLo=Math.Clamp(localAim.z-.025f,Aft+.001f,20.59f);
+        float aimZHi=Math.Clamp(localAim.z+.025f,aimZLo,20.59f);
+        float sx=signX<0 ? -3.70f : 3.70f;
+        float aimedAbsX=float.PositiveInfinity;
+        for(int iy=0;iy<=2;iy++){
+            float sy=aimYLo+(aimYHi-aimYLo)*iy*.5f;
+            for(int iz=0;iz<=2;iz++){
+                float sz=aimZLo+(aimZHi-aimZLo)*iz*.5f;
+                var sample=new Vector3(sx,sy,sz);
+                int cell=YBin(sy)*ZBands+ZBin(sz);
+                foreach(var face in linerVisuals[cell]){
+                    if(!face.Intersects(sample,out var wx))continue;
+                    float ax=Math.Abs(wx);
+                    if(ax>=3.80f && ax<=4.42f && ax<aimedAbsX)aimedAbsX=ax;
+                }
+            }
+        }
+        float hitAbsX=Math.Abs(localAim.x);
+        if(!float.IsFinite(aimedAbsX) || aimedAbsX<hitAbsX-.035f || aimedAbsX>hitAbsX+.020f)
+            return false;
+        targetAbsX=aimedAbsX;
+        return true;
+    }
+
     internal static float InnerSideWallAbsX(Vector3 p,float fallbackAbsX)
         => Math.Abs(p.x)<1e-4f || p.z>CockpitSideWallEnd
             ? fallbackAbsX
@@ -214,7 +379,8 @@ internal static class R4CabinShape
                 }
             }
         }
-        return found ? Math.Clamp(best,4.06f,fallbackAbsX) : fallbackAbsX;
+        float minClamp=Math.Min(4.06f,fallbackAbsX);
+        return found ? Math.Clamp(best,minClamp,fallbackAbsX) : fallbackAbsX;
     }
 
 }

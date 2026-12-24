@@ -119,6 +119,10 @@ internal static class R4CargoSafehouse
     {
         if(__0.collider==null)return;
         if(Mod.IsCabinWindowCollider(__0.collider)){__result=false;return;}
+        if(__0.collider.name.StartsWith("COL_CAB_Cockpit_WallAndWindshield",StringComparison.Ordinal) &&
+           Mod.IsCabinCockpitWindowHit(__0)){
+            __result=false;return;
+        }
         if(!__result && Mod.IsCabinMountableWallHit(__0))__result=true;
     }
 

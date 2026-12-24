@@ -39,8 +39,8 @@ public sealed partial class Mod
                 var name=other.name;
                 if(name.StartsWith("COL_EQ_BoilerSideLadder",StringComparison.Ordinal))continue;
                 if(name.StartsWith("COL_EQ_BoilerDrum",StringComparison.Ordinal) &&
-                    (!attaching || ship.Root.transform.InverseTransformPoint(feet).y>=2.55f &&
-                     ship.Root.transform.InverseTransformPoint(next).y>=2.55f))continue;
+                    (!attaching || ship.Root.transform.InverseTransformPoint(feet).y>=2.32f &&
+                     ship.Root.transform.InverseTransformPoint(next).y>=2.32f))continue;
                 if(name.StartsWith("COL_CAB_Floor_Cockpit_Engine_Saloon",StringComparison.Ordinal)
                     && ship.Root.transform.InverseTransformPoint(feet).y>=-.10f &&
                     ship.Root.transform.InverseTransformPoint(next).y>=-.10f)continue;
