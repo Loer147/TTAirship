@@ -189,6 +189,7 @@ internal sealed partial class BoilerStation : IDisposable
     internal bool FuelBanked => dampedFire!=null;
     internal float Heat => !Burning ? 0 : pendingFire!=null ? pendingHeat : Mathf.Clamp(fire!.GetCurrentTempIncrease(),0,80);
     internal bool Busy => picker!=null || queuedLitres>0 || snowActive || fireMenu || repairRequest!=null;
+    internal bool IsCollectingSnow => snowActive && snowPanel!=null && snowPanel.IsEnabled() && !snowPanel.IsFadingOutStatusBars();
     internal double RawFuelMinutes => pendingFuel?.RawMinutes ?? (dampedFire!=null
         ? Math.Max(0,dampedFire.m_MaxOnTODSecondsProxy-dampedFire.m_ElapsedOnTODSecondsProxy)/60d
         : fire!=null && fire.GetFireState()==FireState.FullBurn
@@ -276,6 +277,8 @@ internal sealed partial class BoilerStation : IDisposable
         foreach(var lod in donor.GetComponentsInChildren<LODGroup>(true))lod.enabled=false;
         foreach(var light in fire.GetComponentsInChildren<Light>(true))
             light.cullingMask &= ~(1 << R4CabinWindows.LightingLayer);
+        foreach(var lt in donor.GetComponentsInChildren<LightTracking>(true))
+            if(lt!=null)lt.m_StaticPosition=false;
         foreach(var mesh in donor.GetComponentsInChildren<MeshRenderer>(true))mesh.enabled=false;
         foreach(var col in donor.GetComponentsInChildren<Collider>(true))col.enabled=false;
         foreach(var rb in donor.GetComponentsInChildren<Rigidbody>(true)){rb.isKinematic=true;rb.detectCollisions=false;}
@@ -294,8 +297,14 @@ internal sealed partial class BoilerStation : IDisposable
         }
         // The stove already shelters combustion. Four of its visual stages
         // independently sample the outdoor wind and push sparks or embers.
-        foreach(var component in fire.gameObject.GetComponentsInChildren(Il2CppType.Of<ParticleWindForce>(),true))
-            component.Cast<ParticleWindForce>().enabled=false;
+        foreach(var component in fire.gameObject.GetComponentsInChildren(Il2CppType.Of<ParticleWindForce>(),true)){
+            var pwf=component.Cast<ParticleWindForce>();
+            pwf.enabled=false;
+            if(pwf.GetComponent<ParticleSystem>() is {} ps && ps!=null){
+                var ext=ps.externalForces;
+                ext.enabled=false;
+            }
+        }
         holder.SetActive(true);
     }
 

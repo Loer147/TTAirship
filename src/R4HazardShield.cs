@@ -191,7 +191,6 @@ public sealed partial class Mod
             }
             return true;
         }
-        bool anyFallTrigger = false;
         var triggers = __instance.m_IceFallTriggers;
         if (triggers != null)
         {
@@ -200,14 +199,11 @@ public sealed partial class Mod
                 var t = triggers[i];
                 if (t != null && t.m_PlayerInTrigger)
                 {
-                    anyFallTrigger = true;
                     if (t.m_IceCrackingTimer < t.m_SecondsBeforeIceCracks)
                         t.m_IceCrackingTimer = t.m_SecondsBeforeIceCracks;
                 }
             }
         }
-        if (__instance.m_NumTriggersInside <= 0 && !anyFallTrigger && !__instance.m_ShowingWeakIceLabel)
-            return true;
         if (__instance.m_IceCrackingSoundID != 0)
         {
             uint sid = __instance.m_IceCrackingSoundID;

@@ -44,14 +44,77 @@ internal static class R4CabinCuring
             indoorCheck,
             postfix: new HarmonyMethod(typeof(R4CabinCuring), nameof(AfterObjectInIndoorTrigger)));
 
+        var evolveUpdate = R4GearCompat.ResolveHarmonyTarget(
+            typeof(EvolveItem),
+            nameof(EvolveItem.Update),
+            Type.EmptyTypes);
+        harmony.Patch(
+            evolveUpdate,
+            prefix: new HarmonyMethod(typeof(R4CabinCuring), nameof(BeforeEvolveUpdate)) { priority = HarmonyLib.Priority.First });
+
+        var evolveDeserialize = R4GearCompat.ResolveHarmonyTarget(
+            typeof(EvolveItem),
+            nameof(EvolveItem.Deserialize),
+            new[] { typeof(string) });
+        harmony.Patch(
+            evolveDeserialize,
+            prefix: new HarmonyMethod(typeof(R4CabinCuring), nameof(BeforeEvolveDeserialize)) { priority = HarmonyLib.Priority.First },
+            finalizer: new HarmonyMethod(typeof(R4CabinCuring), nameof(EndEvolveDeserialize)));
+
         var evolve = R4GearCompat.ResolveHarmonyTarget(
             typeof(EvolveItem),
             nameof(EvolveItem.DoEvolution),
             Type.EmptyTypes);
         harmony.Patch(
             evolve,
-            prefix: new HarmonyMethod(typeof(R4CabinCuring), nameof(BeforeDoEvolution)),
+            prefix: new HarmonyMethod(typeof(R4CabinCuring), nameof(BeforeDoEvolution)) { priority = HarmonyLib.Priority.First },
             postfix: new HarmonyMethod(typeof(R4CabinCuring), nameof(AfterDoEvolution)));
+    }
+
+    static bool BeforeEvolveUpdate(EvolveItem __instance)
+    {
+        if (!Guard.Ready) return true;
+        try
+        {
+            if (Mod.ShouldDeferCabinEvolution(__instance))
+                return false;
+        }
+        catch (Exception ex)
+        {
+            Guard.Failed(ex);
+        }
+        return true;
+    }
+
+    static void BeforeEvolveDeserialize(EvolveItem __instance, out (bool Clamped, float SavedDays) __state)
+    {
+        __state = default;
+        if (!Guard.Ready) return;
+        try
+        {
+            if (Mod.ShouldDeferCabinEvolution(__instance))
+            {
+                __state = (true, __instance.m_TimeToEvolveGameDays);
+                __instance.m_TimeToEvolveGameDays = 1e9f;
+            }
+        }
+        catch (Exception ex)
+        {
+            Guard.Failed(ex);
+        }
+    }
+
+    static void EndEvolveDeserialize(EvolveItem __instance, (bool Clamped, float SavedDays) __state)
+    {
+        if (!__state.Clamped || __instance == null) return;
+        try
+        {
+            __instance.m_TimeToEvolveGameDays = __state.SavedDays;
+        }
+        catch (Exception ex)
+        {
+            Guard.Failed(ex);
+        }
     }
 
     static void AfterObjectInIndoorTrigger(EvolveItem __instance, ref bool __result)

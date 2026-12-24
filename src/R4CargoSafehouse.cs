@@ -101,7 +101,7 @@ internal static class R4CargoSafehouse
 
     static void DecorationInside(DecorationItem __0,ref bool __result)
     {
-        if(!__result && Mod.CargoCabin is { } cabin && __0!=null && __0.gameObject.activeInHierarchy)
+        if(!__result && Mod.CargoCabin is { CargoRoomActive: true } cabin && __0!=null && __0.gameObject.activeInHierarchy)
             __result=cabin.IsCabinFurniture(__0);
     }
 
@@ -122,15 +122,22 @@ internal static class R4CargoSafehouse
         if(!__result && Mod.IsCabinMountableWallHit(__0))__result=true;
     }
 
+    static bool BlockedShoreAccessToCabinFurniture(DecorationItem? item)
+        => !EditingCabin && item!=null &&
+           GameManager.GetSafehouseManager() is {} sh && sh.IsCustomizing() &&
+           Mod.CargoCabin is { CargoRoomActive: false } parked && parked.IsCabinFurniture(item);
+
     static void DecorationEnabled(DecorationItem __instance,ref bool __result)
     {
-        if(__result && EditingCabin && !editing!.IsCabinFurniture(__instance))__result=false;
+        if(__result && ((EditingCabin && !editing!.IsCabinFurniture(__instance)) ||
+                        BlockedShoreAccessToCabinFurniture(__instance)))__result=false;
     }
-    static bool CanHighlightDecoration(DecorationItem __instance)=>!EditingCabin || editing!.IsCabinFurniture(__instance);
+    static bool CanHighlightDecoration(DecorationItem __instance)
+        => (!EditingCabin || editing!.IsCabinFurniture(__instance)) && !BlockedShoreAccessToCabinFurniture(__instance);
 
     static bool CanOperateDecoration(DecorationItem __instance,ref bool __result)
     {
-        if(!EditingCabin || editing!.IsCabinFurniture(__instance))return true;
+        if((!EditingCabin || editing!.IsCabinFurniture(__instance)) && !BlockedShoreAccessToCabinFurniture(__instance))return true;
         __result=false;
         return false;
     }

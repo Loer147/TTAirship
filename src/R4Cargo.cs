@@ -59,10 +59,15 @@ public sealed partial class Mod
             var rb=Root.GetComponent<Rigidbody>();
             if(rb!=null && !rb.isKinematic){rb.isKinematic=true;Frozen=rb;}
         }
-        internal void Release()
+        internal void ReleasePhysicsOnly()
         {
             if(Frozen!=null && Frozen.isKinematic)Frozen.isKinematic=false;
             Frozen=null;
+        }
+        internal void Release()
+        {
+            ReleasePhysicsOnly();
+            if(Root!=null)ReleaseAboardEmitters(Root);
         }
         internal void RememberPose()
         {
@@ -358,11 +363,12 @@ public sealed partial class Mod
         // with the hull so ordinary transitions unload the cabinet and its contents.
         DetachExternalCargoHierarchy(root);
         int id=root.GetInstanceID();
-        if(deckItems.Remove(id,out var old))old.Release();
+        if(deckItems.Remove(id,out var old))old.ReleasePhysicsOnly();
         var item=new DeckItem(root,pose);
         deckItems[id]=item;
         if(localShoreDecorations.Remove(CargoToken(pose.Key)))RememberCargoClaim(pose.Key);
         item.Freeze();
+        if(ship!=null)AdaptAboardEmitters(root,IsInsideEnclosedCabin(ship,root));
         pendingShadowPurge=true;
         if(!deferShadowPurge)FlushShadowPurge();
         return item;
@@ -386,6 +392,7 @@ public sealed partial class Mod
         bool mountedWall=false;
         CheckMountedCabinWall(contact.Surface,ref mountedWall);
         item.Pose.WallMounted=mountedWall;
+        if(ship!=null && item.Root!=null)AdaptAboardEmitters(item.Root,IsInsideEnclosedCabin(ship,item.Root));
     }
 
     static void ForgetSavedCargo(GameObject root)
@@ -415,8 +422,16 @@ public sealed partial class Mod
         int id=ResetCargoForPlacement(root);
         if(BindSupported(root,forceSettle:false,allowDetachExternalInterior:allowDetachExternalInterior))return;
         ReleaseConfirmedShoreClaim(root);
-        if(NearCargoDeck(root))
+        if(NearCargoDeck(root)){
             settlingCargo[id]=(root,Time.unscaledTime+4);
+            bool inCabin=IsInsideEnclosedCabin(ship,root);
+            if(inCabin || FloorContact(root,CargoBounds(root),2.5f) is {Aboard:true})
+                AdaptAboardEmitters(root,inCabin);
+            else
+                ReleaseAboardEmitters(root);
+        }else{
+            ReleaseAboardEmitters(root);
+        }
     }
 
     static bool NearCargoDeck(GameObject root)
@@ -431,7 +446,7 @@ public sealed partial class Mod
         int id=root.GetInstanceID();
         looseProps.Remove(id);
         ForgetSavedCargo(root);
-        if(deckItems.Remove(id,out var old)){ReleaseCargoClaim(old.Pose.Key);old.Release();changedSupports.Add(id);}
+        if(deckItems.Remove(id,out var old)){ReleaseCargoClaim(old.Pose.Key);old.ReleasePhysicsOnly();changedSupports.Add(id);}
         settlingCargo.Remove(id);
         return id;
     }
@@ -449,6 +464,7 @@ public sealed partial class Mod
             if(root.activeInHierarchy && !CargoInPlayerUse(root) && R4CargoIdentity.TryDescribe(root,false,out _))item.Release();
             changedSupports.Add(id);
         }
+        ReleaseAboardEmitters(root);
         ForgetSavedCargo(root);
     }
     static void CargoPlacementStarted(GameObject candidate)
@@ -1381,6 +1397,7 @@ public sealed partial class Mod
         foreach(var entry in settlingCargo.ToArray()){
             var (root,until)=entry.Value;
             if(root==null || !root.activeInHierarchy || CargoIsStored(root) || CargoInPlayerUse(root)){
+                if(root!=null && !IsRegisteredDeckCargo(root))ReleaseAboardEmitters(root);
                 settlingCargo.Remove(entry.Key);continue;
             }
             if(BindSupported(root,forceSettle:false)){
@@ -1389,6 +1406,7 @@ public sealed partial class Mod
             if(now>until){
                 if(ship!=null && IsInsideEnclosedCabin(ship,root))BindSupported(root,forceSettle:true);
                 settlingCargo.Remove(entry.Key);
+                if(root!=null && !IsRegisteredDeckCargo(root))ReleaseAboardEmitters(root);
             }
         }
     }
@@ -1401,6 +1419,7 @@ public sealed partial class Mod
         ResetCargoPlacement();
         ResetCargoSafehouse();
         foreach(var item in deckItems.Values)if(!item.Held)item.Release();
+        ReleaseAllAboardEmitters();
         deckItems.Clear();missingCargo.Clear();deferredNativeCargo.Clear();settlingCargo.Clear();deckScanUntil=0;
         looseProps.Clear();changedSupports.Clear();checkStandingItems.Clear();supportAuditAt=0;
         deferShadowPurge=pendingShadowPurge=false;
@@ -1431,4 +1450,7 @@ public sealed partial class Mod
     static partial void SuspendReplacedObjectGuid(ObjectGuid comp,string id);
     static partial void FinalizeReplacedFurniture(GameObject old);
     static partial void ResolveCargoDisplayName(R4CargoKey key,GameObject? root,ref string? label);
+    static partial void AdaptAboardEmitters(GameObject? root,bool insideEnclosedCabin);
+    static partial void ReleaseAboardEmitters(GameObject? root);
+    static partial void ReleaseAllAboardEmitters();
 }

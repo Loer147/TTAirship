@@ -10,6 +10,19 @@ internal readonly record struct HorizontalVelocity(float Forward,float Right)
 internal readonly record struct FlightMotion(Pose Pose,HorizontalVelocity Horizontal,float Up,float TurnFraction);
 public static class FlightKinematics
 {
+    [ThreadStatic] static bool hasStepStartRot;
+    [ThreadStatic] static Quaternion stepStartRot,stepEndRot;
+
+    internal static bool TryGetStepStartRotation(Quaternion endRotation,out Quaternion startRotation)
+    {
+        if(hasStepStartRot && MathF.Abs(Quaternion.Dot(stepEndRot,endRotation))>.999999f){
+            startRotation=stepStartRot;
+            return true;
+        }
+        startRotation=default;
+        return false;
+    }
+
     public static Pose Advance(Pose pose,float forward,float up,float yaw,float dt,float radius,Func<Pose,Vector3,float,bool> clear)
     {
         dt=Math.Clamp(dt,0,.1f);
@@ -22,7 +35,13 @@ public static class FlightKinematics
             var next=new Pose(pose.Position+delta,q);
             // Cover the full angular arc, including rotation of each section's
             // centre around the ship root, not just its final orientation.
-            if(!clear(next,delta,radius*MathF.Abs(radians)*step))break;
+            bool prevHas=hasStepStartRot;var prevStart=stepStartRot;var prevEnd=stepEndRot;
+            if(radians!=0f){hasStepStartRot=true;stepStartRot=pose.Rotation;stepEndRot=q;}
+            else hasStepStartRot=false;
+            bool ok;
+            try{ok=clear(next,delta,radius*MathF.Abs(radians)*step);}
+            finally{hasStepStartRot=prevHas;stepStartRot=prevStart;stepEndRot=prevEnd;}
+            if(!ok)break;
             pose=next;
         }
         return pose;
@@ -70,28 +89,37 @@ public static class FlightKinematics
             move=new(p,v.Scale(frac),0,0);
             return frac>0;
         }
+        bool TrySplitHorizontal(float vertical,out FlightMotion slide){
+            if(horizontal.Forward!=0 && horizontal.Right!=0){
+                // The bow can slide sideways off a wall; a scraping side can still move along it.
+                bool forwardFirst=MathF.Abs(horizontal.Forward)>=MathF.Abs(horizontal.Right);
+                for(int i=0;i<2;i++){
+                    bool tryForward=i==0 ? forwardFirst : !forwardFirst;
+                    var v=tryForward ? new HorizontalVelocity(horizontal.Forward,0) : new HorizontalVelocity(0,horizontal.Right);
+                    var p=Sweep(pose,ref v,vertical,0,pitch,dt,radius,sideDragSeconds,clear,out float frac,keepRotation:true);
+                    if(frac>0){slide=new(p,v.Scale(frac),vertical*frac,0);return true;}
+                }
+            }
+            slide=default;
+            return false;
+        }
         if(up!=0f && horizontal!=default){
             if(horizontal.Speed>MathF.Abs(up)){
                 if(TryHorizontal(out var m))return m;
+                if(TrySplitHorizontal(up,out var su))return su;
+                if(TrySplitHorizontal(0f,out var sh))return sh;
                 if(TryUp(out var u))return u;
             }else{
+                if(TrySplitHorizontal(up,out var su))return su;
                 if(TryUp(out var u))return u;
                 if(TryHorizontal(out var m))return m;
+                if(TrySplitHorizontal(0f,out var sh))return sh;
             }
         }else if(up!=0f){
             if(TryUp(out var u))return u;
         }else if(horizontal!=default){
             if(TryHorizontal(out var m))return m;
-        }
-        if(horizontal.Forward!=0 && horizontal.Right!=0){
-            // The bow can slide sideways off a wall; a scraping side can still move along it.
-            bool forwardFirst=MathF.Abs(horizontal.Forward)>=MathF.Abs(horizontal.Right);
-            for(int i=0;i<2;i++){
-                bool tryForward=i==0 ? forwardFirst : !forwardFirst;
-                after=tryForward ? new(horizontal.Forward,0) : new(0,horizontal.Right);
-                end=Sweep(pose,ref after,0,0,pitch,dt,radius,sideDragSeconds,clear,out accepted,keepRotation:true);
-                if(accepted>0)return new(end,after.Scale(accepted),0,0);
-            }
+            if(TrySplitHorizontal(0f,out var sh))return sh;
         }
         return new(pose,default,0,0);
     }
@@ -131,7 +159,13 @@ public static class FlightKinematics
             var delta=new Vector3(sin*nextVelocity.Forward+cos*nextVelocity.Right,up,
                 cos*nextVelocity.Forward-sin*nextVelocity.Right)*stepTime;
             var next=new Pose(pose.Position+delta,rot);
-            if(!clear(next,delta,arc/steps)){
+            bool prevHas=hasStepStartRot;var prevStart=stepStartRot;var prevEnd=stepEndRot;
+            if(!keepRotation && (turn!=0f || tilt!=0f)){hasStepStartRot=true;stepStartRot=pose.Rotation;stepEndRot=rot;}
+            else hasStepStartRot=false;
+            bool ok;
+            try{ok=clear(next,delta,arc/steps);}
+            finally{hasStepStartRot=prevHas;stepStartRot=prevStart;stepEndRot=prevEnd;}
+            if(!ok){
                 acceptedFraction=(float)(i-1)/steps;
                 break;
             }

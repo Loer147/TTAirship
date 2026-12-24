@@ -250,42 +250,63 @@ public sealed partial class Mod
                 var door=(V(hull.Data.DoorBounds[0])+V(hull.Data.DoorBounds[1]))*.5f;
                 float minProbeY=landingProbes.Min(v=>v.y);
                 var sky=ground.point+Vector3.up*1000;
-                bool anyHullFit=false,foundSpot=false;
+                bool anyHullFit=false,foundSpot=false,idealFound=false;
                 Vector3 landing=default;
                 Quaternion q=Quaternion.identity;
-                foreach(float yawOffset in new[]{0f,25f,-25f,55f,-55f,90f,-90f,180f}){
-                    hull.SetRig("boarding.ladder",0);
-                    hull.UpdateRig();
-                    hull.OpenDoor(true,instant:true);
-                    var candRot=Quaternion.Euler(0,baseYaw+yawOffset,0);
-                    var cand=ground.point+candRot*(Vector3.right*5-door);
-                    cand.y=ground.point.y-minProbeY+3.6f;
-                    if(!ClearPose(cand,candRot,Vector3.zero) || !SettleSpawn(ref cand,candRot,5.2f))continue;
-                    if(!state.DoorOpen){
-                        hull.OpenDoor(false,instant:true);
-                        if(!ClearPose(cand,candRot,Vector3.zero))continue;
-                    }
-                    anyHullFit=true;
-                    var stepFoot=cand+candRot*new Vector3(-5.91f,.30f,14.245f);
-                    bool groundReach=SurfaceBelow(stepFoot,3.95f,out var stepHit,forClimber:true)
-                        ? !IsHazardousLandingSpot(stepHit.point)
-                        : cand.y-ground.point.y<=3.35f && !IsHazardousLandingSpot(ground.point);
-                    if(!groundReach)continue;
-                    bool sillLevel=SurfaceBelow(cand+candRot*new Vector3(-5.20f,.45f,14.245f),.85f,out _,forClimber:true);
-                    bool ladderClear=sillLevel;
-                    if(!ladderClear){
+                int bestScore=-1;
+                var baseRot=Quaternion.Euler(0,baseYaw,0);
+                foreach(var shift in new[]{Vector2.zero,new Vector2(4f,0f),new Vector2(-4f,0f),new Vector2(0f,4f),new Vector2(0f,-4f)}){
+                    var lateral=baseRot*new Vector3(shift.x,0f,shift.y);
+                    foreach(float yawOffset in new[]{0f,25f,-25f,55f,-55f,90f,-90f,180f}){
+                        hull.SetRig("boarding.ladder",0);
+                        hull.UpdateRig();
+                        hull.OpenDoor(true,instant:true);
+                        var candRot=Quaternion.Euler(0,baseYaw+yawOffset,0);
+                        var cand=ground.point+lateral+candRot*(Vector3.right*5-door);
+                        cand.y=ground.point.y-minProbeY+3.6f;
+                        if(!ClearPose(cand,candRot,Vector3.zero) || !SettleSpawn(ref cand,candRot,5.2f))continue;
+                        if(!state.DoorOpen){
+                            hull.Root.transform.SetPositionAndRotation(cand,candRot);
+                            hull.OpenDoor(false,instant:true);
+                            Physics.SyncTransforms();
+                            if(!ClearPose(cand,candRot,Vector3.zero))continue;
+                            hull.OpenDoor(true,instant:false);
+                            hull.AdvanceDoor(1f,ClearBox,out bool doorBlocked);
+                            if(doorBlocked)continue;
+                            hull.OpenDoor(false,instant:true);
+                            Physics.SyncTransforms();
+                        }
+                        if(!ClearPose(cand+Vector3.up*2.5f,candRot,Vector3.up*2.5f))continue;
+                        anyHullFit=true;
+                        var stepFoot=cand+candRot*new Vector3(-5.91f,.30f,14.245f);
+                        bool groundReach=SurfaceBelow(stepFoot,3.95f,out var stepHit,forClimber:true)
+                            ? !IsHazardousLandingSpot(stepHit.point)
+                            : cand.y-ground.point.y<=3.35f && !IsHazardousLandingSpot(ground.point);
+                        if(!groundReach)continue;
+                        bool sillLevel=SurfaceBelow(cand+candRot*new Vector3(-5.20f,.45f,14.245f),.85f,out _,forClimber:true);
                         hull.OpenDoor(true,instant:true);
                         hull.Root.transform.SetPositionAndRotation(cand,candRot);
                         Physics.SyncTransforms();
-                        ladderClear=hull.AdvanceLadder(0,PlatformOut,ClearBox)>=PlatformOut-.001f;
+                        bool platformClear=hull.AdvanceLadder(0,PlatformOut,ClearBox)>=PlatformOut-.001f;
                         hull.SetRig("boarding.ladder",0);
                         hull.UpdateRig();
+                        if(!platformClear && !(sillLevel && !state.LadderDown))continue;
+                        bool skyClear=ClearPose(cand+Vector3.up*28f,candRot,Vector3.up*28f);
+                        if(platformClear && skyClear){
+                            landing=cand;
+                            q=candRot;
+                            foundSpot=idealFound=true;
+                            break;
+                        }
+                        int score=(skyClear?2:0)+(platformClear?1:0);
+                        if(score>bestScore){
+                            bestScore=score;
+                            landing=cand;
+                            q=candRot;
+                            foundSpot=true;
+                        }
                     }
-                    if(!ladderClear)continue;
-                    landing=cand;
-                    q=candRot;
-                    foundSpot=true;
-                    break;
+                    if(idealFound)break;
                 }
                 if(!foundSpot){
                     Notice(anyHullFit
@@ -386,8 +407,7 @@ public sealed partial class Mod
         IssueSignal();
         ObserveHeldSignal();
         if(signalDescent is not {} descent)return false;
-        var pm=GameManager.GetPlayerManagerComponent();
-        bool paused=HardPause() || InterfaceManager.IsOverlayActiveImmediate() || (pm!=null && pm.PlayerIsDead());
+        bool paused=R4WorldSimulation.ShouldPauseSignalDescent(SampleWorldSimulation());
         descent.Hull.Sound.SetPaused(paused);
         if(paused || Time.frameCount==signalStartFrame)return true;
         // A stalled frame must not jump through seconds of visible descent.

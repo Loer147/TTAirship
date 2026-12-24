@@ -172,6 +172,29 @@ internal sealed class R4FlightShape
     {
         Refresh();
         var mid=position-translation*.5f;
+        if(angularPad>1e-7f && FlightKinematics.TryGetStepStartRotation(new System.Numerics.Quaternion(rotation.x,rotation.y,rotation.z,rotation.w),out var sysPrev)){
+            var prevQ=new Quaternion(sysPrev.X,sysPrev.Y,sysPrev.Z,sysPrev.W);
+            var stepRot=prevQ*Quaternion.Inverse(rotation);
+            var stepAxis=new Vector3(stepRot.x,stepRot.y,stepRot.z);
+            float axisLen=stepAxis.magnitude;
+            float theta=2f*Mathf.Atan2(axisLen,Mathf.Abs(stepRot.w));
+            Vector3 worldAxis=axisLen>1e-6f ? stepAxis/axisLen : Vector3.up;
+            foreach(var part in parts){
+                var origin=mid+rotation*part.Offset;
+                var orientation=rotation*part.Rotation;
+                var invOri=Quaternion.Inverse(orientation);
+                var localHalfTrans=invOri*(translation*.5f);
+                var dq=invOri*(prevQ*part.Rotation);
+                var leverDelta=invOri*(prevQ*part.Offset-rotation*part.Offset);
+                var localAxis=invOri*worldAxis;
+                var perpScale=new Vector3(
+                    Mathf.Sqrt(Mathf.Max(0f,1f-localAxis.x*localAxis.x)),
+                    Mathf.Sqrt(Mathf.Max(0f,1f-localAxis.y*localAxis.y)),
+                    Mathf.Sqrt(Mathf.Max(0f,1f-localAxis.z*localAxis.z)));
+                if(!ClearArc(part.Tree,origin,orientation,localHalfTrans,dq,leverDelta,theta,part.Offset.magnitude,perpScale,clearBox,checkLeaf))return false;
+            }
+            return true;
+        }
         foreach(var part in parts){
             var origin=mid+rotation*part.Offset;
             var orientation=rotation*part.Rotation;
@@ -180,6 +203,31 @@ internal sealed class R4FlightShape
             if(!Clear(part.Tree,origin,orientation,padding,clearBox,checkLeaf))return false;
         }
         return true;
+    }
+    static bool ClearArc(Branch branch,Vector3 origin,Quaternion orientation,Vector3 localHalfTrans,Quaternion dq,Vector3 leverDelta,
+        float theta,float partOffsetMag,Vector3 perpScale,Func<Vector3,Vector3,Quaternion,bool> clearBox,
+        Func<Vector3,Vector3,Quaternion,bool>? checkLeaf)
+    {
+        var c=branch.Box.center;
+        var e=branch.Box.extents;
+        var startShift=leverDelta+(dq*c-c);
+        var ax=dq*new Vector3(e.x,0f,0f);
+        var ay=dq*new Vector3(0f,e.y,0f);
+        var az=dq*new Vector3(0f,0f,e.z);
+        var rotExt=new Vector3(Mathf.Abs(ax.x)+Mathf.Abs(ay.x)+Mathf.Abs(az.x),
+                               Mathf.Abs(ax.y)+Mathf.Abs(ay.y)+Mathf.Abs(az.y),
+                               Mathf.Abs(ax.z)+Mathf.Abs(ay.z)+Mathf.Abs(az.z));
+        float sag=.25f*theta*theta*(partOffsetMag+c.magnitude+e.magnitude);
+        var sagVec=perpScale*sag+Vector3.one*.0002f;
+        var lo=Vector3.Min(-localHalfTrans+startShift-rotExt,localHalfTrans-e)-sagVec;
+        var hi=Vector3.Max(-localHalfTrans+startShift+rotExt,localHalfTrans+e)+sagVec;
+        var centre=origin+orientation*c;
+        var queryCentre=centre+orientation*((lo+hi)*.5f);
+        var queryExtents=(hi-lo)*.5f;
+        if(clearBox(queryCentre,queryExtents,orientation))return true;
+        if(branch.Left==null)return checkLeaf!=null && checkLeaf(centre,e,orientation);
+        return ClearArc(branch.Left,origin,orientation,localHalfTrans,dq,leverDelta,theta,partOffsetMag,perpScale,clearBox,checkLeaf) &&
+            ClearArc(branch.Right!,origin,orientation,localHalfTrans,dq,leverDelta,theta,partOffsetMag,perpScale,clearBox,checkLeaf);
     }
     static bool Clear(Branch branch,Vector3 origin,Quaternion rotation,Vector3 padding,Func<Vector3,Vector3,Quaternion,bool> clearBox,
         Func<Vector3,Vector3,Quaternion,bool>? checkLeaf=null)

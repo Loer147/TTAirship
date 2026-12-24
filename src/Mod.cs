@@ -6,7 +6,7 @@ using System.Reflection;
 using UnityEngine;
 using static TTAirship.AirshipAsset;
 
-[assembly:MelonInfo(typeof(TTAirship.Mod),"TTAirship","1.1.15","Local integration")]
+[assembly:MelonInfo(typeof(TTAirship.Mod),"TTAirship","1.1.16","Local integration")]
 [assembly:MelonGame("Hinterland","TheLongDark")]
 [assembly:MelonPriority(200)]
 namespace TTAirship;
@@ -149,9 +149,14 @@ public sealed partial class Mod:MelonMod
 
             TryInstallPeripheral("驾驶按键过滤","cockpit action filter",h=>{
                 int patched=0;
-                foreach(var n in new[]{"GetInteractPressed","GetInteractReleased","GetFirePressed","GetFireReleased","GetAltFirePressed","GetAltFire","GetAltFireReleased","GetCrouchPressed","GetReloadPressed","GetRadialButton","GetRadialButtonHeldDown","GetAutoWalkDown","GetEquipPressed","GetHolsterPressed","GetStartFirePressed","GetOpenActionsPanelPressed","GetOpenActionsPanelHeldDown"})
+                foreach(var n in new[]{"GetInteractPressed","GetInteractReleased","GetFirePressed","GetFireReleased","GetAltFirePressed","GetAltFire","GetAltFireReleased"})
                 {
-                    try{PatchOn(h,typeof(InputManager),n,null,nameof(FilterAction));patched++;}
+                    try{PatchOn(h,typeof(InputManager),n,null,nameof(FilterMouseAction));patched++;}
+                    catch(Exception ex){MelonLogger.Warning($"[TTAirship] 输入过滤项 InputManager.{n} 已跳过：{ex.Message}");}
+                }
+                foreach(var n in new[]{"GetCrouchPressed","GetReloadPressed","GetRadialButton","GetRadialButtonHeldDown","GetAutoWalkDown","GetEquipPressed","GetHolsterPressed","GetStartFirePressed","GetOpenActionsPanelPressed","GetOpenActionsPanelHeldDown"})
+                {
+                    try{PatchOn(h,typeof(InputManager),n,null,nameof(FilterExclusiveModeAction));patched++;}
                     catch(Exception ex){MelonLogger.Warning($"[TTAirship] 输入过滤项 InputManager.{n} 已跳过：{ex.Message}");}
                 }
                 if(patched==0)throw new MissingMethodException(typeof(InputManager).FullName,"InputManager action hooks");
@@ -176,8 +181,8 @@ public sealed partial class Mod:MelonMod
 
             ready=true;
             LoggerInstance.Msg(degradedSubsystems.Count==0
-                ? "Ready. Survival airship signal flare enabled (1.1.15)."
-                : $"Ready with {degradedSubsystems.Count} paused peripheral subsystem(s) (1.1.15).");
+                ? "Ready. Survival airship signal flare enabled (1.1.16)."
+                : $"Ready with {degradedSubsystems.Count} paused peripheral subsystem(s) (1.1.16).");
         } catch(Exception ex){EnterVaultReadOnlyMode(ex);}
     }
     void Patch(Type type,string method,string? prefix,string? postfix)=>PatchCore(type,method,prefix,postfix);
@@ -494,14 +499,32 @@ public sealed partial class Mod:MelonMod
         if(!ready||faulted||vaultReadOnlyMode||ship==null||!controls.Seated||__instance!=fps||scene!=GameManager.m_ActiveScene||voyage.Passage!=null)return;
         if(pilotViewDisplay.Ready)try{if(PilotHasView())UpdateCamera();}catch(Exception error){pilotViewDisplay.Failed(error);}
     }
-    static void FilterAction(ref bool __result)
+    static bool StandingNativeInteractionActive()
+    {
+        if(controls.Seated || OnLadder || chartFocused)return false;
+        var pm=GameManager.GetPlayerManagerComponent();
+        if(pm!=null && (pm.GetControlMode()!=PlayerControlMode.Normal ||
+            pm.m_ObjectToPlace!=null || pm.m_InspectModeActive ||
+            pm.ActiveInteraction!=null || pm.IsClickHoldActive() ||
+            pm.PlayerIsZooming()))
+            return true;
+        var sh=GameManager.GetSafehouseManager();
+        return sh!=null && sh.IsCustomizing();
+    }
+    static void FilterMouseAction(ref bool __result)
     {
         if(!LiveHull()||NativeForcedInterruptActive()||Paused()||boiler?.Busy==true)return;
         if(ChartOwnsClick()||OnLadder||controls.Seated||cockpit.CapturingMouse||clickFrame==Time.frameCount){__result=false;return;}
+        if(StandingNativeInteractionActive())return;
         if(Input.GetMouseButton(0)||Input.GetMouseButton(1)){
             Aim();
             if(cockpit.HasTarget)__result=false;
         }
+    }
+    static void FilterExclusiveModeAction(ref bool __result)
+    {
+        if(!LiveHull()||NativeForcedInterruptActive()||Paused()||boiler?.Busy==true)return;
+        if(ChartOwnsClick()||OnLadder||controls.Seated)__result=false;
     }
     static bool IsPlayer(Collider c)=>player!=null&&(c.transform==player||c.transform.IsChildOf(player));
     static partial void CheckHullColliderBlocksWallMount(AirshipAsset owner,Collider c,ref bool blocked)
@@ -612,10 +635,12 @@ public sealed partial class Mod:MelonMod
         t.SetPositionAndRotation(p,q);
         CarryDeckItems();
         CarrySettlingCargo(oldP,oldQ,p,q);
+        R4AboardFireAndParticles.CarrySmokeTrails(oldPose,next);
         if(aboard){
             player!.position=U(FlightKinematics.Carry(N(player.position),oldPose,next));
             float yaw=Mathf.DeltaAngle(oldQ.eulerAngles.y,q.eulerAngles.y);
             if(Mathf.Abs(yaw)>.00001f)fps!.AddToYaw(yaw);
+            R4AboardCameraTargets.Carry(oldPose,next,oldQ,q,yaw,player,fps);
         }
         Physics.SyncTransforms();
     }

@@ -22,6 +22,7 @@ public sealed partial class Mod
     static R4AirRoutes.Endpoint? deferredGate;
     static float nextGateRetry;
     static string deferredReason="";
+    static bool deferredForOpenOverlay;
 
     void InstallVaultGuard()
     {
@@ -234,7 +235,7 @@ public sealed partial class Mod
                 cargoSaveAuthoritative=true;
                 PrepareSaveMaskSentinel();
             }
-        }catch(Exception ex){MelonLogger.Error(ex);Notice(L10n.Pick("飞艇状态本次未能写入存档（随身与场景物品仍正常保存），建议稍后重新保存一次。","The airship state could not be written during this save (your items are still saved normally). Try saving again shortly."));}
+        }catch(Exception ex){MelonLogger.Error(ex);Notice(L10n.Pick("这次存档未能一并保存飞艇（背包与地面物品不受影响），请稍后再存一次。","The airship couldn't be saved this time (your backpack and ground items are safe). Please save again shortly."));}
     }
 
     static Exception? EndVoyageSave(Exception? __exception,bool __state)
@@ -309,19 +310,34 @@ public sealed partial class Mod
         }
         var endpoint=deferredGate ?? (distanceSquared<=R4AirRoutes.TriggerRadius*R4AirRoutes.TriggerRadius?nearest:null);
         if(endpoint==null)return;
-        if(deferredGate!=null && Time.unscaledTime<nextGateRetry)return;
+        if(deferredGate!=null && Time.unscaledTime<nextGateRetry){
+            if(deferredForOpenOverlay && !InterfaceManager.IsOverlayActiveImmediate()){
+                deferredForOpenOverlay=false;
+                nextGateRetry=0;
+            }else return;
+        }else if(deferredForOpenOverlay && !InterfaceManager.IsOverlayActiveImmediate()){
+            deferredForOpenOverlay=false;
+        }
         if(!RidingHull()){ClearDeferredGate();return;}
-        if(Paused())return;
-        if((GameManager.GetRestComponent() is {} rest && rest!=null && rest.IsSleeping()) ||
-           (GameManager.GetPassTime() is {} pt && pt!=null && pt.IsPassingTime()) ||
-           (GameManager.GetTimeOfDayComponent() is {} tod && tod!=null && tod.IsTimeLapseActive()))
-            return;
+        switch(R4WorldSimulation.EvaluateAirwayGate(SampleWorldSimulation())){
+            case AirwayOverlayDecision.WaitSilently:
+                return;
+            case AirwayOverlayDecision.DeferForOpenMenu:
+                deferredForOpenOverlay=true;
+                DeferGate(endpoint,L10n.Pick("即将跨区航行，请先关闭当前界面。","Approaching region crossing — close the current menu first."));
+                return;
+        }
+        deferredForOpenOverlay=false;
         DepartAirway(endpoint,R4AirRoutes.LateralOffset(endpoint,center));
     }
 
+    static bool HoldingAtAirwayForOverlay()
+        => deferredForOpenOverlay && deferredGate!=null && RidingHull()
+           && InterfaceManager.IsOverlayActiveImmediate();
+
     static float Bearing(Vector3 forward)=>Mathf.Atan2(forward.x,forward.z)*Mathf.Rad2Deg;
 
-    static void ClearDeferredGate(){deferredGate=null;deferredReason="";}
+    static void ClearDeferredGate(){deferredGate=null;deferredReason="";deferredForOpenOverlay=false;}
     static void DeferGate(R4AirRoutes.Endpoint endpoint,string reason,bool retry=true)
     {
         bool wasRetrying=!float.IsPositiveInfinity(nextGateRetry);

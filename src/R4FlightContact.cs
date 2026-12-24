@@ -194,7 +194,7 @@ public sealed partial class Mod
     static readonly R4Impact hullImpact=new();
     static readonly Func<Vector3,Vector3,Quaternion,bool> impactQuery=InspectFlightBox,leafQuery=InspectFlightLeaf;
     static Vector3 impactOrigin,impactLinearVelocity,impactAngularVelocity;
-    static Vector3 rejectedExtents,stepTranslation;
+    static Vector3 rejectedCentre,rejectedExtents,stepTranslation;
     static Vector3 stepStart;
     static Quaternion stepRotation;
     static float stepAngularPad;
@@ -258,6 +258,7 @@ public sealed partial class Mod
             }
             if(!other)return true;
         }
+        rejectedCentre=centre;
         rejectedExtents=extents;
         return false;
     }
@@ -277,7 +278,7 @@ public sealed partial class Mod
         var candidates=overlaps;
         int count=lastBoxCount;
         if(count==overlaps.Length){
-            candidates=Physics.OverlapBox(mid,rejectedExtents,q,AirshipAsset.ObstacleMask,QueryTriggerInteraction.Ignore);
+            candidates=Physics.OverlapBox(rejectedCentre,rejectedExtents,q,AirshipAsset.ObstacleMask,QueryTriggerInteraction.Ignore);
             count=candidates.Length;
         }
         var start=mid-stepTranslation*.5f;
@@ -363,6 +364,8 @@ public sealed partial class Mod
                !CastContact(obstacle,end,ext,q,-direction,distance,out _,true))
                 return true;
         }
+        bool verifiedSpire=false;
+        Surface spireBefore=default;
         if(checkedNonConvex && penetrates){
             // On a non-convex multi-sheet mesh, Penetration can return either a downward back-face MTD
             // from an ice sheet OR a smaller MTD to a lower floor hiding a deeper upper ledge.
@@ -374,7 +377,12 @@ public sealed partial class Mod
                     Vector3.Dot(direction,sheetFront.Normal)>.0001f &&
                     Mathf.Abs(Vector3.Dot(sheetFront.Point-before.Point,sheetFront.Normal))<=.04f &&
                     TrailingSupport(start,hullRef,sheetFront);
-                if(!verifiedSheet && !ExitingBuriedSurface(obstacle,start,end,ext,q,out _))return false;
+                if(!verifiedSheet && !ExitingBuriedSurface(obstacle,start,end,ext,q,out _)){
+                    if(TryCastLowerSupport(obstacle,start,ext,q,direction,hullRef,out spireBefore))
+                        verifiedSpire=true;
+                    else
+                        return false;
+                }
                 penetrates=false;
             }else if(FaceRay(obstacle,start,ext,q,direction,out var deepestFront) &&
                      (deepestFront.Depth>before.Depth+.0001f ||
@@ -384,16 +392,23 @@ public sealed partial class Mod
             }
         }
         if(!penetrates){
-            bool touching=FaceRay(obstacle,start,ext,q,direction,out before) &&
+            bool touching=verifiedSpire;
+            if(verifiedSpire)before=spireBefore;
+            else touching=FaceRay(obstacle,start,ext,q,direction,out before) &&
                 (before.Depth<=.0001f || OverlapsObstacle(obstacle,start,ext,q)) &&
                 TrailingSupport(start,hullRef,before);
-            if(!touching && !checkedNonConvex && OverlapsObstacle(obstacle,start,ext,q) && !OverlapsObstacle(obstacle,end,ext,q) &&
-               Penetration(obstacle,start,ext+Vector3.one*.002f,q,out var graze) &&
+            if(!touching && OverlapsObstacle(obstacle,start,ext,q) &&
+               Penetration(obstacle,start,ext+Vector3.one*.003f,q,out var graze) &&
                Vector3.Dot(direction,graze.Normal)>.0001f &&
-               !CastContact(obstacle,start,ext,q,direction,delta.magnitude,out _,false)){
+               TrailingSupport(start,hullRef,graze) &&
+               !CastContact(obstacle,start,ext,q,direction,delta.magnitude,out _,false) &&
+               !(checkedNonConvex && BackedCast(obstacle,start,ext,q,direction,out var grazeOpp) &&
+                 Vector3.Dot(direction,grazeOpp.Normal)<-.05f && Within(grazeOpp.Point,start,ext,q,.002f))){
                 before=graze with { Depth=0f };
                 touching=true;
             }
+            if(!touching && TryCastLowerSupport(obstacle,start,ext,q,direction,hullRef,out before))
+                touching=true;
             if(!touching && !ExitingBuriedSurface(obstacle,start,end,ext,q,out before))return false;
         }
         if(Vector3.Dot(direction,before.Normal)<=.0001f)return false;
@@ -511,9 +526,27 @@ public sealed partial class Mod
         return true;
     }
 
+    static bool TryCastLowerSupport(Collider obstacle,Vector3 start,Vector3 ext,Quaternion q,Vector3 direction,Vector3 hullRef,out Surface support)
+    {
+        support=default;
+        float reach=RadiusOn(ext,q,direction);
+        float castDist=2f*reach+.025f;
+        var origin=start+direction*(2f*reach+.02f);
+        if(!CastContact(obstacle,origin,ext,q,-direction,castDist,out var hit,false))return false;
+        if(Vector3.Dot(direction,hit.Normal)<=.05f || !Within(hit.Point,start,ext,q,.003f))return false;
+        if(checkedNonConvex && BackedCast(obstacle,start,ext,q,direction,out var opp) &&
+           Vector3.Dot(direction,opp.Normal)<-.05f && Within(opp.Point,start,ext,q,.002f))return false;
+        float depth=Mathf.Max(0f,RadiusOn(ext,q,hit.Normal)-Vector3.Dot(start-hit.Point,hit.Normal));
+        var candidate=hit with { Depth=depth };
+        if(!TrailingSupport(start,hullRef,candidate))return false;
+        support=candidate;
+        return true;
+    }
+
     static bool IsBelowOrTouchingUprightTerrain(Collider obstacle,Vector3 mid,Vector3 ext,Quaternion q)
     {
         if(FaceRay(obstacle,mid,ext,q,Vector3.up,out var terrain) && terrain.Normal.y>.01f)return true;
+        if(BackedCast(obstacle,mid,ext,q,Vector3.down,out var castTerrain) && castTerrain.Normal.y>.01f)return true;
         // If a lower keel or tilted ladder leaf sits deeper below a sloped upright
         // heightfield surface, probe across box corners and edge midpoints so upslope
         // corners still certify pure +Y separation when mid sits over downslope terrain.
@@ -525,7 +558,7 @@ public sealed partial class Mod
                hit.normal.y>.01f && (hit.point.y>=sample.y-.08f || hit.point.y>=mid.y-reach))
                 return true;
         }
-        return false;
+        return OverlapsObstacle(obstacle,mid,ext,q);
     }
 
     static bool ClearCapsuleTranslation(Collider obstacle,Vector3 start,Vector3 end,Vector3 ext,Quaternion q,Vector3 direction,float distance)
@@ -711,8 +744,33 @@ public sealed partial class Mod
 
     static bool BackedCast(Collider obstacle,Vector3 mid,Vector3 ext,Quaternion q,Vector3 dir,out Surface surface)
     {
+        surface=default;
+        if(dir.sqrMagnitude<.9f)return false;
         float reach=2*RadiusOn(ext,q,dir)+.12f;
-        return CastContact(obstacle,mid-dir*reach,ext,q,dir,reach+.02f,out surface) && Within(surface.Point,mid,ext,q,.025f);
+        var origin=mid-dir*reach;
+        float remaining=reach+.02f;
+        for(int hop=0;hop<4 && remaining>1e-4f;hop++){
+            var hits=lookHits;
+            int count=Physics.BoxCastNonAlloc(origin,ext,dir,hits,q,remaining,AirshipAsset.ObstacleMask,QueryTriggerInteraction.Ignore);
+            if(count==hits.Length){hits=Physics.BoxCastAll(origin,ext,dir,q,remaining,AirshipAsset.ObstacleMask,QueryTriggerInteraction.Ignore);count=hits.Length;}
+            bool foundHit=false;
+            float bestDist=float.PositiveInfinity;
+            RaycastHit best=default;
+            for(int i=0;i<count;i++){
+                var hit=hits[i];
+                if(hit.collider!=obstacle || hit.distance<=0f)continue;
+                if(hit.distance<bestDist){bestDist=hit.distance;best=hit;foundHit=true;}
+            }
+            if(!foundHit)return false;
+            if(Vector3.Dot(dir,best.normal)<-.0001f && Within(best.point,mid,ext,q,.025f)){
+                surface=new(best.point,best.normal,0);
+                return true;
+            }
+            float step=bestDist+.001f;
+            origin+=dir*step;
+            remaining-=step;
+        }
+        return false;
     }
 
     static bool Within(Vector3 point,Vector3 centre,Vector3 ext,Quaternion rotation,float margin)

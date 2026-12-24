@@ -16,8 +16,31 @@ public sealed partial class Mod
     static PlacementAnchor? placementAnchor;
     static PlacementAnchor? pendingPlacement;
     static PendingSlotPlacement? pendingSlotPlacement;
+    static GearPlacePoint? activeSnappedSlot;
+    static Quaternion activeSnappedSlotRelRot=Quaternion.identity;
     static GameObject? placementCommitted;
     static bool inNativePositionCheck,adjustedWallInCheck;
+
+    static bool TryGetLiveSnappedSlot(PlayerManager pm,GameObject? root,bool requireDeckSlot,out GearPlacePoint? slot)
+    {
+        slot=null;
+        if(root==null || pm.m_ObjectToPlace!=root || pm.m_ObjectToPlaceDecorationItem!=null)return false;
+        var gear=pm.m_ObjectToPlaceGearItem!=null?pm.m_ObjectToPlaceGearItem:root.GetComponent<GearItem>();
+        if(gear==null || gear.gameObject!=root)return false;
+        var cand=pm.m_LastGearPlacePoint;
+        if(cand==null || !cand.gameObject.activeInHierarchy)return false;
+        if(activeSnappedSlot!=null && cand==activeSnappedSlot){
+            if(requireDeckSlot && DeckOwner(cand.transform)==null)return false;
+        }else{
+            if((root.transform.position-cand.transform.position).sqrMagnitude>.06f*.06f)return false;
+            if(requireDeckSlot && DeckOwner(cand.transform)==null)return false;
+        }
+        if(!CanSlotAcceptGear(cand,gear))return false;
+        var occ=cand.GetPlacedGear();
+        if(occ!=null && occ!=gear)return false;
+        slot=cand;
+        return true;
+    }
 
     static AirshipAsset? PlacementShip => ship!=null && ship.Root!=null && !faulted &&
         scene==GameManager.m_ActiveScene ? ship : null;
@@ -72,6 +95,8 @@ public sealed partial class Mod
         placementAnchor=null;
         pendingPlacement=null;
         pendingSlotPlacement=null;
+        activeSnappedSlot=null;
+        activeSnappedSlotRelRot=Quaternion.identity;
         placementCommitted=null;
         inNativePositionCheck=false;
         adjustedWallInCheck=false;
@@ -82,6 +107,8 @@ public sealed partial class Mod
     {
         placementHit=null;
         placementAnchor=null;
+        activeSnappedSlot=null;
+        activeSnappedSlotRelRot=Quaternion.identity;
         inNativePositionCheck=true;
         adjustedWallInCheck=false;
         checkingPlacement=PlacementShip!=null ? __instance.m_ObjectToPlace : null;
@@ -178,16 +205,18 @@ public sealed partial class Mod
         var root=__instance.m_ObjectToPlace;
         if(root==null || root!=checkingPlacement || (__instance.m_PlaceRules & Il2CppTLD.Placement.PlaceMeshRules.AllowWallPlacement)==0)return;
         if(!PlayerManager.IsWall(__0))return;
+        var owner=PlacementShip;
+        bool onCabinWall=owner!=null && owner.Root!=null && owner.Owns(__0.collider);
+        bool hasCustomWall=R14Furnishing.TryGetCustomWallMount(root,out var preOutward,out float preYaw,out _);
+        if(!onCabinWall && !hasCustomWall)return;
         adjustedWallInCheck=true;
 
         var n=__0.normal.sqrMagnitude>1e-6f ? __0.normal.normalized : Vector3.forward;
         var planePoint=__0.point;
         var t=root.transform;
-        var owner=PlacementShip;
         // Orient custom wall mount first so its transformed Y/Z span matches how it hangs.
-        bool changed=R14Furnishing.TryGetCustomWallMount(root,out var preOutward,out float preYaw,out _)
-            && AlignCustomWallOutward(t,preOutward,preYaw,n);
-        if(owner!=null && owner.Root!=null && owner.Owns(__0.collider)){
+        bool changed=hasCustomWall && AlignCustomWallOutward(t,preOutward,preYaw,n);
+        if(onCabinWall && owner?.Root!=null){
             var hull=owner.Root.transform;
             var localPoint=hull.InverseTransformPoint(__0.point);
             var localN=hull.InverseTransformDirection(n);
@@ -311,7 +340,7 @@ public sealed partial class Mod
 
     static bool HasCabinWallMountConflict(AirshipAsset owner,GameObject root,RaycastHit vh)
     {
-        int mask=PlayerManager.GetLayerMaskForPlacementPosition()|(1<<vp_Layer.Gear)|(1<<vp_Layer.InteractiveProp)|(1<<vp_Layer.Buildings)|1;
+        int mask=PlayerManager.GetLayerMaskForPlacementPosition()|(1<<6)|(1<<vp_Layer.Player)|(1<<vp_Layer.Gear)|(1<<vp_Layer.InteractiveProp)|(1<<vp_Layer.Buildings)|1;
         var t=root.transform;
         var worldBounds=CargoBounds(root);
         bool hasProbe=TryGetWallProbe(root,worldBounds,out var obbCenter,out var scaled);
@@ -333,12 +362,28 @@ public sealed partial class Mod
             new Vector3(Mathf.Max(.002f,worldBounds.size.x-.024f),
                 Mathf.Max(.002f,worldBounds.size.y-.024f),
                 Mathf.Max(.002f,worldBounds.size.z-.024f)));
-        var localHitNormal=owner.Root.transform.InverseTransformDirection(vh.normal.normalized);
+        bool hasShipItemBounds=TryGetWallPlacementShipBounds(owner,root,out var shipItemBounds);
+        var shrunkShipBounds=hasShipItemBounds
+            ? new Bounds(shipItemBounds.center,
+                new Vector3(Mathf.Max(.002f,shipItemBounds.size.x-.024f),
+                    Mathf.Max(.002f,shipItemBounds.size.y-.024f),
+                    Mathf.Max(.002f,shipItemBounds.size.z-.024f)))
+            : default;
+        bool OverlapsConflictBounds(Collider col)
+            => hasShipItemBounds && TryGetColliderShipBounds(owner,col,out var shipColBounds)
+                ? BoundsOverlap(shrunkShipBounds,shipColBounds)
+                : BoundsOverlap(shrunkWorldBounds,col.bounds);
+        var wn=vh.normal.sqrMagnitude>1e-6f ? vh.normal.normalized : Vector3.forward;
+        var localHitNormal=owner.Root.transform.InverseTransformDirection(wn);
         bool sideWallHit=Math.Abs(localHitNormal.x)>.6f;
         bool crossWallHit=Math.Abs(localHitNormal.z)>.6f;
         foreach(var c in Physics.OverlapBox(boxCenter,boxExtents,boxRot,mask,QueryTriggerInteraction.Collide)){
             if(c==null || !c.enabled || c==vh.collider || c.transform.IsChildOf(t) ||
-                IsPlayer(c) || IsPlacementCollider(c))continue;
+                IsPlacementCollider(c))continue;
+            if(IsPlayer(c)){
+                if(!c.isTrigger)return true;
+                continue;
+            }
             if(c.isTrigger){
                 if(owner.Owns(c)){
                     bool trigBlocked=false;
@@ -361,7 +406,7 @@ public sealed partial class Mod
                 if(name.StartsWith("COL_CAB_Wall_BedroomCross",StringComparison.Ordinal) ||
                    name.StartsWith("COL_CAB_Wall_WashDivider",StringComparison.Ordinal) ||
                    name.StartsWith("COL_CAB_Wall_AftEnd",StringComparison.Ordinal)){
-                    if(!crossWallHit && BoundsOverlap(shrunkWorldBounds,c.bounds))return true;
+                    if(!crossWallHit && OverlapsConflictBounds(c))return true;
                     continue;
                 }
                 if(name.StartsWith("COL_CAB_Wall_PortWindowBand",StringComparison.Ordinal) ||
@@ -369,16 +414,72 @@ public sealed partial class Mod
                    name.StartsWith("COL_CAB_Wall_PortShoulder",StringComparison.Ordinal) ||
                    name.StartsWith("COL_CAB_Wall_StarboardShoulder",StringComparison.Ordinal) ||
                    name.StartsWith("COL_CAB_Wall_BedroomLong",StringComparison.Ordinal)){
-                    if(!sideWallHit && BoundsOverlap(shrunkWorldBounds,c.bounds))return true;
+                    if(!sideWallHit && OverlapsConflictBounds(c))return true;
                     continue;
                 }
-                if(name.StartsWith("R14 ",StringComparison.Ordinal) && IsR14WallColliderName(name))continue;
-                if(BoundsOverlap(shrunkWorldBounds,c.bounds))return true;
+                if(name.StartsWith("R14 ",StringComparison.Ordinal) && IsR14WallColliderName(name)){
+                    if(ColliderRoomProtrusion(owner,c,vh.point,wn)<=.22f)continue;
+                    if(OverlapsConflictBounds(c))return true;
+                    continue;
+                }
+                if(OverlapsConflictBounds(c))return true;
                 continue;
             }
-            if(BoundsOverlap(shrunkWorldBounds,c.bounds))return true;
+            if(OverlapsConflictBounds(c))return true;
         }
         return false;
+    }
+
+    static bool TryGetColliderShipBounds(AirshipAsset owner,Collider c,out Bounds shipBounds)
+    {
+        shipBounds=default;
+        var toShip=owner.Root.transform.worldToLocalMatrix;
+        Bounds local;
+        Matrix4x4 mat;
+        if(c.TryCast<BoxCollider>() is {} bc && bc!=null && bc.size.sqrMagnitude>1e-6f){
+            local=new Bounds(bc.center,bc.size);
+            mat=toShip*bc.transform.localToWorldMatrix;
+        }else if(c.TryCast<MeshCollider>() is {} mc && mc!=null && mc.sharedMesh!=null){
+            local=mc.sharedMesh.bounds;
+            mat=toShip*mc.transform.localToWorldMatrix;
+        }else{
+            return false;
+        }
+        var lo=local.min;var hi=local.max;
+        for(int i=0;i<8;i++){
+            var pt=mat.MultiplyPoint3x4(new Vector3((i&1)==0?lo.x:hi.x,(i&2)==0?lo.y:hi.y,(i&4)==0?lo.z:hi.z));
+            if(i==0)shipBounds=new Bounds(pt,Vector3.zero);
+            else shipBounds.Encapsulate(pt);
+        }
+        return true;
+    }
+
+    static float ColliderRoomProtrusion(AirshipAsset owner,Collider c,Vector3 hitPoint,Vector3 worldNormal)
+    {
+        var hull=owner.Root.transform;
+        var toShip=hull.worldToLocalMatrix;
+        var localN=hull.InverseTransformDirection(worldNormal);
+        if(localN.sqrMagnitude>1e-6f)localN=localN.normalized;
+        var localPt=toShip.MultiplyPoint3x4(hitPoint);
+        if(c.TryCast<BoxCollider>() is {} bc && bc!=null && bc.size.sqrMagnitude>1e-6f)
+            return LocalBoundsMaxDot(new Bounds(bc.center,bc.size),toShip*bc.transform.localToWorldMatrix,localPt,localN);
+        if(c.TryCast<MeshCollider>() is {} mc && mc!=null && mc.sharedMesh!=null)
+            return LocalBoundsMaxDot(mc.sharedMesh.bounds,toShip*mc.transform.localToWorldMatrix,localPt,localN);
+        var cb=c.bounds;
+        return Vector3.Dot(cb.center-hitPoint,worldNormal)+
+            cb.extents.x*Mathf.Abs(worldNormal.x)+cb.extents.y*Mathf.Abs(worldNormal.y)+cb.extents.z*Mathf.Abs(worldNormal.z);
+    }
+
+    static float LocalBoundsMaxDot(Bounds b,Matrix4x4 toShip,Vector3 localPt,Vector3 localN)
+    {
+        var lo=b.min;var hi=b.max;
+        float best=float.NegativeInfinity;
+        for(int i=0;i<8;i++){
+            var corner=toShip.MultiplyPoint3x4(new Vector3((i&1)==0?lo.x:hi.x,(i&2)==0?lo.y:hi.y,(i&4)==0?lo.z:hi.z));
+            float d=Vector3.Dot(corner-localPt,localN);
+            if(d>best)best=d;
+        }
+        return best;
     }
 
     static bool CanValidateCabinWallMount(PlayerManager pm,AirshipAsset owner,GameObject root,RaycastHit? hit,bool overlapsDoor)
@@ -411,7 +512,8 @@ public sealed partial class Mod
         bool wallOnly=canWall && !allowFloor;
         bool isCustomWall=R14Furnishing.TryGetCustomWallMount(root,out _,out _,out _);
         bool aimingCabinWall=canWall && hit is {} awh && awh.collider!=null && owner.Owns(awh.collider) &&
-            !IsCabinWindowCollider(awh.collider) && PlayerManager.IsWall(awh);
+            !IsCabinWindowCollider(awh.collider) && PlayerManager.IsWall(awh) &&
+            (wallOnly || isCustomWall || FitsPlacementFace(CargoBounds(root),awh,allowWall:true));
         if((wallOnly || isCustomWall || aimingCabinWall) && !IsCabinWindowCollider(hit?.collider)){
             bool stage2Adjusted=false;
             if(hit is {} wh && wh.collider!=null && owner.Owns(wh.collider) &&
@@ -480,6 +582,20 @@ public sealed partial class Mod
         // changed it. A raw native hit only counts if it still fits this pose.
         SyncHeldSlotRiders();
         Physics.SyncTransforms();
+        if(__instance.m_ObjectToPlaceDecorationItem==null &&
+           (__instance.m_ObjectToPlaceGearItem!=null?__instance.m_ObjectToPlaceGearItem:root.GetComponent<GearItem>()) is {} snapGear &&
+           snapGear!=null && snapGear.gameObject==root &&
+           __instance.m_LastGearPlacePoint is {} cand && cand!=null && cand.gameObject.activeInHierarchy &&
+           DeckOwner(cand.transform)!=null && CanSlotAcceptGear(cand,snapGear) &&
+           (cand.GetPlacedGear()==null || cand.GetPlacedGear()==snapGear) &&
+           (root.transform.position-cand.transform.position).sqrMagnitude<=.04f*.04f){
+            activeSnappedSlot=cand;
+            activeSnappedSlotRelRot=Quaternion.Inverse(cand.transform.rotation)*root.transform.rotation;
+            placementAnchor=null;
+            return;
+        }
+        activeSnappedSlot=null;
+        activeSnappedSlotRelRot=Quaternion.identity;
         placementAnchor=FindPlacementAnchor(owner,root,hit,__instance.m_ObjectToPlaceDecorationItem!=null);
     }
 
@@ -553,7 +669,7 @@ public sealed partial class Mod
         var owner=PlacementShip;
         var root=__instance.m_ObjectToPlace;
         if(owner==null || root==null || !root.activeInHierarchy || __instance.m_PendingMeshPlacement || __instance.m_PlacedMesh)return;
-        if(__instance.m_LastGearPlacePoint is {} slot && slot!=null){
+        if(TryGetLiveSnappedSlot(__instance,root,requireDeckSlot:false,out var slot) && slot!=null){
             placementAnchor=null;
             pendingSlotPlacement=DeckOwner(slot.transform)!=null
                 ? new(owner,root,slot,Quaternion.Inverse(slot.transform.rotation)*root.transform.rotation)
@@ -641,7 +757,17 @@ public sealed partial class Mod
             placementAnchor=pendingPlacement;
             return;
         }
-        if(placementAnchor is not {} preview || manager.m_PendingMeshPlacement || manager.m_PlacedMesh || manager.m_LastGearPlacePoint!=null)return;
+        if(!manager.m_PendingMeshPlacement && !manager.m_PlacedMesh &&
+           activeSnappedSlot is {} liveSnap && manager.m_ObjectToPlace is {} snapRoot &&
+           snapRoot!=null && snapRoot.activeInHierarchy &&
+           manager.m_LastGearPlacePoint==liveSnap && liveSnap.gameObject.activeInHierarchy &&
+           DeckOwner(liveSnap.transform)!=null){
+            snapRoot.transform.SetPositionAndRotation(liveSnap.transform.position,liveSnap.transform.rotation*activeSnappedSlotRelRot);
+            SyncCarriedPlacementFollowers(manager,snapRoot.transform);
+            return;
+        }
+        if(placementAnchor is not {} preview || manager.m_PendingMeshPlacement || manager.m_PlacedMesh ||
+           activeSnappedSlot!=null || TryGetLiveSnappedSlot(manager,preview.Root,requireDeckSlot:false,out _))return;
         var previewRoot=preview.Root;
         if(previewRoot==null || !previewRoot.activeInHierarchy || manager.m_ObjectToPlace!=previewRoot ||
             !MatchesPlacement(preview,owner,previewRoot) || !SamePlacementPosition(previewRoot.transform,preview) ||
@@ -693,9 +819,9 @@ public sealed partial class Mod
         var root=__instance.m_ObjectToPlace;
         if(owner==null || root==null)return;
         // An explicit original gear socket has its own exact transform.
-        var targetSlot=__instance.m_LastGearPlacePoint!=null
-            ? __instance.m_LastGearPlacePoint
-            : (pendingSlotPlacement is {} psp && psp.Ship==owner && psp.Root==root ? psp.Slot : null);
+        var targetSlot=pendingSlotPlacement is {} psp && psp.Ship==owner && psp.Root==root
+            ? psp.Slot
+            : (TryGetLiveSnappedSlot(__instance,root,requireDeckSlot:true,out var liveSlot)?liveSlot:null);
         if(targetSlot!=null){
             placementAnchor=pendingPlacement=null;
             if(targetSlot.gameObject.activeInHierarchy && DeckOwner(targetSlot.transform)!=null){
@@ -726,7 +852,7 @@ public sealed partial class Mod
     static void CargoAfterNativePlacement(PlayerManager __instance,PlacementAnchor? __state)
     {
         if(!__instance.m_PlacedMesh)return;
-        if(__instance.m_LastGearPlacePoint!=null || pendingSlotPlacement!=null)return;
+        if(pendingSlotPlacement!=null || TryGetLiveSnappedSlot(__instance,__instance.m_ObjectToPlace,requireDeckSlot:false,out _))return;
         var root=__instance.m_ObjectToPlace;
         if(root==null)return;
         placementAnchor=__state;
@@ -751,7 +877,10 @@ public sealed partial class Mod
         if(contact==null)return false;
 
         ResetCargoForPlacement(root);
-        if(!contact.Value.Aboard)return true;
+        if(!contact.Value.Aboard){
+            ReleaseAboardEmitters(root);
+            return true;
+        }
 
         var support=anchor.Surface.transform;
         var position=support.TransformPoint(anchor.SurfacePosition);

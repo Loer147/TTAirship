@@ -40,7 +40,34 @@ public sealed partial class Mod
     static float NosePitch(Quaternion rotation)=>Mathf.Asin(Mathf.Clamp((rotation*Vector3.forward).y,-1,1))*Mathf.Rad2Deg;
     static double WorldHours()=>GameManager.GetTimeOfDayComponent()?.GetHoursPlayedNotPaused()??0;
     static bool HardPause()=>GameManager.m_IsPaused||Time.timeScale<=0||!InputManager.GetApplicationHasFocus()||uConsole.m_On||modMenuOpen?.GetValue(null) is true;
-    static bool FlightRunning()=>signalDescent==null && !awaitingLatePlacement && !HardPause() && !PilotMapOpen() && (!InterfaceManager.IsOverlayActiveImmediate() || boiler?.Busy==true) && GameManager.GetPlayerManagerComponent()?.PlayerIsDead()!=true;
+    static bool SystemMenuOpen()=>InterfaceManager.IsPanelEnabled<Panel_PauseMenu>()
+        || InterfaceManager.IsPanelEnabled<Panel_OptionsMenu>()
+        || InterfaceManager.IsPanelEnabled<Panel_Map>()
+        || InterfaceManager.IsMainMenuEnabled();
+    static bool AcceleratedProgressBarActive()
+        => InterfaceManager.GetPanel<Panel_GenericProgressBar>() is {} bar && bar!=null
+           && bar.IsEnabled() && !bar.IsFadingOutStatusBars() && bar.m_TimeAccelerated;
+    static bool AccelTimePopupActive()
+        => InterfaceManager.GetPanel<Panel_HUD>() is {} hud && hud!=null
+           && hud.m_AccelTimePopup is {} accel && accel!=null && accel.IsActive();
+    static R4SimulationInput SampleWorldSimulation()=>new(
+        SignalDescentActive: signalDescent!=null,
+        AwaitingLatePlacement: awaitingLatePlacement,
+        PlayerDead: GameManager.GetPlayerManagerComponent()?.PlayerIsDead()==true,
+        HardPaused: HardPause(),
+        SystemMenuOpen: SystemMenuOpen(),
+        PilotMapOpen: PilotMapOpen(),
+        OverlayActive: InterfaceManager.IsOverlayActiveImmediate(),
+        BoilerBusy: boiler?.Busy==true,
+        BoilerCollectingSnow: boiler?.IsCollectingSnow==true,
+        FireStartingInProgress: Fire.IsStartingFireUIInProgress(),
+        TimeLapseActive: GameManager.GetTimeOfDayComponent() is {} tod && tod!=null && tod.IsTimeLapseActive(),
+        Sleeping: GameManager.GetRestComponent() is {} rest && rest!=null && rest.IsSleeping(),
+        PassingTime: GameManager.GetPassTime() is {} pt && pt!=null && pt.IsPassingTime(),
+        AcceleratedProgressBarActive: AcceleratedProgressBarActive(),
+        AccelTimePopupActive: AccelTimePopupActive(),
+        HoldingAtAirwayForOverlay: HoldingAtAirwayForOverlay());
+    static bool FlightRunning()=>R4WorldSimulation.ShouldRunFlight(SampleWorldSimulation());
     static void StartSystems(SavedShip saved)
     {
         plant=saved.Plant??new SteamPlant();
@@ -132,7 +159,7 @@ public sealed partial class Mod
         if(OnLadder){ReadLadder();return;}
         if(controls.Seated && Input.GetKeyDown(KeyCode.Space)){Stand();return;}
         if(controls.Seated && Input.GetKeyDown(KeyCode.C)){cockpit.Release();instrumentFocus.Leave();orbitClearance.CancelRotation();controls.ToggleView();UpdateCamera();}
-        if(!controls.Seated && GameManager.GetPlayerManagerComponent().GetControlMode()!=PlayerControlMode.Normal){cockpit.Release();return;}
+        if(!controls.Seated && StandingNativeInteractionActive()){cockpit.Release();return;}
         if(controls.Seated){
             int height=(Input.GetKey(KeyCode.Z)?1:0)-(Input.GetKey(KeyCode.X)?1:0);
             if(height!=0)plant.SeatHeight=Mathf.Clamp(plant.SeatHeight+height*Mathf.Min(.1f,Time.unscaledDeltaTime)*.18f,-.15f,SteamPlant.MaximumSeatHeight);
@@ -234,7 +261,9 @@ public sealed partial class Mod
         SettleBoilerClock(now);
         bool burning=burnMinutesAtLastTick>0;
         float fireHeat=heatAtLastTick;
-        float dt=FlightRunning()?Mathf.Min(.1f,Time.deltaTime):0;
+        var sim=SampleWorldSimulation();
+        bool running=R4WorldSimulation.ShouldRunFlight(in sim);
+        float dt=running?Mathf.Min(.1f,Time.deltaTime):0;
         if(dt>0){
             float curTilt=ship.GetRigValue("thrust.tilt");
             if(plant.Tilt!=curTilt){
@@ -269,10 +298,9 @@ public sealed partial class Mod
         }
         ApplyRig(dt);
         if(audio is {Active:true} && soundInputs.Ready)try{
-            bool suspendSound=GameManager.m_IsPaused || Time.timeScale<=0 || !InputManager.GetApplicationHasFocus() || uConsole.m_On || modMenuOpen?.GetValue(null) is true;
             audio.Tick(plant,controls.Seated&&controls.ThirdPerson,
-                suspendSound || (!boiler.Busy && InterfaceManager.IsOverlayActiveImmediate()),
-                burning,fireHeat,minutes,actualAirspeed/3.6f);
+                R4WorldSimulation.ShouldSuspendAirshipAudio(in sim),
+                burning,fireHeat,minutes,(running?actualAirspeed:0f)/3.6f);
             audio.SetHorn(cockpit.HoldingHorn);
         }catch(Exception error){soundInputs.Failed(error);audio.SetPaused(true);}
     }
