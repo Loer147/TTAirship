@@ -6,7 +6,7 @@ using System.Reflection;
 using UnityEngine;
 using static TTAirship.AirshipAsset;
 
-[assembly:MelonInfo(typeof(TTAirship.Mod),"TTAirship","1.1.17","Local integration")]
+[assembly:MelonInfo(typeof(TTAirship.Mod),"TTAirship","1.1.18","Local integration")]
 [assembly:MelonGame("Hinterland","TheLongDark")]
 [assembly:MelonPriority(200)]
 namespace TTAirship;
@@ -18,6 +18,8 @@ internal sealed class SavedShip
     public int InteriorVersion {get;set;}
     public int[]? InteriorPending {get;set;}
     public R4CargoPose[] Cargo {get;set;}=Array.Empty<R4CargoPose>();
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public R4TraderMountState? TraderMounts {get;set;}
     public string? Model {get;set;}
     public float[] Position {get;set;}=Array.Empty<float>();
     public float Yaw {get;set;}
@@ -145,13 +147,23 @@ public sealed partial class Mod:MelonMod
                 h.Patch(R4GearCompat.ResolveHarmonyTarget(typeof(Panel_Map),"Enable",new[]{typeof(bool),typeof(bool)}),
                     postfix:new HarmonyMethod(typeof(Mod),nameof(AfterMapLocationEnable)));
                 InstallChartExit(h);
+                foreach(var n in new[]{"OnPlace","OnDropDecoration"})
+                {
+                    try{PatchOn(h,typeof(Panel_Inventory),n,nameof(BeforeInventoryPlace),null);}
+                    catch(Exception ex){MelonLogger.Warning($"[TTAirship] 背包摆放拦截 Panel_Inventory.{n} 已跳过：{ex.Message}");}
+                }
             });
 
             TryInstallPeripheral("驾驶按键过滤","cockpit action filter",h=>{
                 int patched=0;
-                foreach(var n in new[]{"GetInteractPressed","GetInteractReleased","GetFirePressed","GetFireReleased","GetAltFirePressed","GetAltFire","GetAltFireReleased"})
+                foreach(var n in new[]{"GetInteractPressed","GetInteractReleased","GetFirePressed","GetFireReleased"})
                 {
                     try{PatchOn(h,typeof(InputManager),n,null,nameof(FilterMouseAction));patched++;}
+                    catch(Exception ex){MelonLogger.Warning($"[TTAirship] 输入过滤项 InputManager.{n} 已跳过：{ex.Message}");}
+                }
+                foreach(var n in new[]{"GetAltFirePressed","GetAltFire","GetAltFireReleased"})
+                {
+                    try{PatchOn(h,typeof(InputManager),n,null,nameof(FilterAltFireAction));patched++;}
                     catch(Exception ex){MelonLogger.Warning($"[TTAirship] 输入过滤项 InputManager.{n} 已跳过：{ex.Message}");}
                 }
                 foreach(var n in new[]{"GetCrouchPressed","GetReloadPressed","GetRadialButton","GetRadialButtonHeldDown","GetAutoWalkDown","GetEquipPressed","GetHolsterPressed","GetStartFirePressed","GetOpenActionsPanelPressed","GetOpenActionsPanelHeldDown"})
@@ -178,11 +190,12 @@ public sealed partial class Mod:MelonMod
             TryInstallPeripheral("原版长按准星界面","native click-hold crosshair",R4NativeClickHold.Install);
             TryInstallPeripheral("距离场阴影隔离","SDF shadow isolation",InstallSdfShadowGuard);
             TryInstallPeripheral("舱内物品风干","cabin item curing",R4CabinCuring.Install);
+            TryInstallPeripheral("可移动商人设备兼容","TraderMoving cargo sync",R4TraderMoving.Install);
 
             ready=true;
             LoggerInstance.Msg(degradedSubsystems.Count==0
-                ? "Ready. Survival airship signal flare enabled (1.1.17)."
-                : $"Ready with {degradedSubsystems.Count} paused peripheral subsystem(s) (1.1.17).");
+                ? "Ready. Survival airship signal flare enabled (1.1.18)."
+                : $"Ready with {degradedSubsystems.Count} paused peripheral subsystem(s) (1.1.18).");
         } catch(Exception ex){EnterVaultReadOnlyMode(ex);}
     }
     void Patch(Type type,string method,string? prefix,string? postfix)=>PatchCore(type,method,prefix,postfix);
@@ -516,10 +529,49 @@ public sealed partial class Mod:MelonMod
         if(!LiveHull()||NativeForcedInterruptActive()||Paused()||boiler?.Busy==true)return;
         if(ChartOwnsClick()||OnLadder||controls.Seated||cockpit.CapturingMouse||clickFrame==Time.frameCount){__result=false;return;}
         if(StandingNativeInteractionActive())return;
-        if(Input.GetMouseButton(0)||Input.GetMouseButton(1)){
+        if(Input.GetMouseButton(0)){
             Aim();
             if(cockpit.HasTarget)__result=false;
         }
+    }
+    static void FilterAltFireAction(ref bool __result)
+    {
+        if(!LiveHull()||NativeForcedInterruptActive()||Paused()||boiler?.Busy==true)return;
+        if(ChartOwnsClick()||OnLadder||controls.Seated||cockpit.CapturingMouse||cockpit.RefreshRightClickCapture()){__result=false;return;}
+        if(StandingNativeInteractionActive())return;
+        if(Input.GetMouseButtonDown(1)){
+            Aim();
+            if(cockpit.HasRightClickTarget(plant))__result=false;
+        }
+    }
+    static bool IsMeshPlacementBlockedByPosture()=>LiveHull() && (controls.Seated || OnLadder);
+    static void RejectPosturePlacement(bool fromOverlay)
+    {
+        string msg=controls.Seated
+            ? L10n.Pick("请先起身离开驾驶座，再摆放物品。","Stand up from the pilot seat before placing items.")
+            : L10n.Pick("请先离开梯子，再摆放物品。","Step off the ladder before placing items.");
+        if(fromOverlay){
+            try{GameAudioManager.PlayGUIError();}catch{}
+            try{HUDMessage.AddMessage(msg,false,true);return;}catch{}
+        }
+        Notice(msg);
+    }
+    static bool BeforeInventoryPlace()
+    {
+        if(!IsMeshPlacementBlockedByPosture())return true;
+        RejectPosturePlacement(fromOverlay:true);
+        return false;
+    }
+    static partial void CheckMeshPlacementBlocked(ref bool blocked)
+    {
+        if(!IsMeshPlacementBlockedByPosture())return;
+        blocked=true;
+        RejectPosturePlacement(fromOverlay:InterfaceManager.IsOverlayActiveImmediate());
+    }
+    static partial void CheckCabinCustomizationBlocked(ref bool blocked)
+    {
+        if(LiveHull() && (controls.Seated || OnLadder || chartFocused || Time.frameCount==chartExitFrame || boiler?.Busy==true))
+            blocked=true;
     }
     static void FilterExclusiveModeAction(ref bool __result)
     {
@@ -534,7 +586,7 @@ public sealed partial class Mod:MelonMod
     }
     static readonly Func<Collider?,bool> outsideFlightObstacle=ExternalFlightObstacle;
     static readonly Dictionary<int,(int Frame,byte Kind)> flightColliderCache=new();
-    static bool External(Collider? c)=>c!=null&&ship!=null&&!ship.Owns(c)&&!IsPlayer(c)&&!c.transform.IsChildOf(ship.Root.transform)&&!DeckOwns(c.transform)&&!IsPlacementCollider(c);
+    static bool External(Collider? c)=>c!=null&&ship!=null&&!ship.Owns(c)&&!IsPlayer(c)&&!c.transform.IsChildOf(ship.Root.transform)&&!DeckOwns(c.transform)&&!IsPlacementCollider(c)&&!R4TraderMoving.OwnsAboardCollider(c);
     static bool IsNonObstacleItemCollider(Collider c)
     {
         if(c.gameObject.layer==vp_Layer.Gear)return true;
@@ -639,7 +691,10 @@ public sealed partial class Mod:MelonMod
         if(aboard){
             player!.position=U(FlightKinematics.Carry(N(player.position),oldPose,next));
             float yaw=Mathf.DeltaAngle(oldQ.eulerAngles.y,q.eulerAngles.y);
-            if(Mathf.Abs(yaw)>.00001f)fps!.AddToYaw(yaw);
+            if(Mathf.Abs(yaw)>.00001f){
+                R4AboardCameraTargets.CarryYawLimits(fps,yaw);
+                fps!.AddToYaw(yaw);
+            }
             R4AboardCameraTargets.Carry(oldPose,next,oldQ,q,yaw,player,fps);
         }
         Physics.SyncTransforms();
@@ -671,6 +726,10 @@ public sealed partial class Mod:MelonMod
     static void Sit(bool showControls=false)
     {
         if(ship==null||fps==null||capsule==null)return;
+        if(R4TraderMoving.IsCarryingOrPlacing()){
+            if(showControls)Notice(L10n.Pick("请先把怀里的设备放下，再入座驾驶。","Set down what you're carrying before taking the pilot's seat."));
+            return;
+        }
         var pm=GameManager.GetPlayerManagerComponent();
         var camera=fps.GetCameraComponent();
         if(pm==null || camera==null || motor==null)return;
@@ -805,6 +864,7 @@ public sealed partial class Mod:MelonMod
         Plant=plant,Fire=boiler?.SaveFire(),SavedAtHours=now,HeatAtSave=heatAtLastTick,BurnMinutesAtSave=burnMinutesAtLastTick,
         RawFuelMinutesAtSave=boiler?.RawFuelMinutes,FuelBanked=boiler?.FuelBanked==true,
         ChartFilterMask=ship.Navigation.FilterMask,Cargo=SnapshotCargo(),
+        TraderMounts=R4TraderMoving.SnapshotMounts(ship,scene),
         BedroomOpen=bedroomOpen,BathroomOpen=bathroomOpen,LadderDown=ladderDown,
         CockpitLight=cockpitLight,HallLight=hallLight,BedroomLight=bedroomLight,BathroomLight=bathroomLight,CorridorLight=corridorLight,
         Searchlights=searchlights,
@@ -830,7 +890,7 @@ public sealed partial class Mod:MelonMod
         ship.Root.SetActive(true);Physics.SyncTransforms();
         StartSystems(state);
         StartInterior(state.InteriorPending??Array.Empty<int>());
-        LoadCargo(state);
+        LoadCargo(state,voyage.Region);
         if(state.Aboard){
             Board();
             if((state.Model is "R4-layout110" or "R4-steam")&&state.PlayerLocal.Length==3){

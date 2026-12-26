@@ -132,7 +132,7 @@ public sealed partial class Mod
     {
         if(collider==null || !collider.enabled || collider.isTrigger || !collider.gameObject.activeInHierarchy
             || collider.transform==item || collider.transform.IsChildOf(item) || IsPlayer(collider) || IsPlacementCollider(collider))return null;
-        if(ship!.Owns(collider))return new(collider,null,true,distance);
+        if(ship!.Owns(collider) || OwnsExternalMountCollider(collider))return new(collider,null,true,distance);
         var owner=DeckOwner(collider.transform);
         if(owner!=null){
             if(UnavailableSupport(owner,item.gameObject) || !R4CargoIdentity.TryDescribe(owner.Root,false,out _))return null;
@@ -327,7 +327,7 @@ public sealed partial class Mod
 
     static bool BindSupported(GameObject root,bool forceSettle=false,bool allowDetachExternalInterior=false)
     {
-        if(CargoInPlayerUse(root) || (!allowDetachExternalInterior && R4CargoIdentity.IsUnderExternalMasterInterior(root.transform)) ||
+        if(CargoInPlayerUse(root) || IsExternallyManagedCargo(root) || (!allowDetachExternalInterior && R4CargoIdentity.IsUnderExternalMasterInterior(root.transform)) ||
            !R4CargoIdentity.TryDescribe(root,false,out var info))return false;
         var rb=root.GetComponent<Rigidbody>();
         if(!forceSettle && rb!=null && !rb.isKinematic && !rb.IsSleeping() &&
@@ -465,7 +465,7 @@ public sealed partial class Mod
         int id=root.GetInstanceID();
         looseProps.Remove(id);
         ForgetSavedCargo(root);
-        if(deckItems.Remove(id,out var old)){ReleaseCargoClaim(old.Pose.Key);old.ReleasePhysicsOnly();changedSupports.Add(id);}
+        if(deckItems.Remove(id,out var old)){ReleaseCargoClaim(old.Pose.Key);old.ReleasePhysicsOnly();changedSupports.Add(id);NotifyExternalSupportChanged();}
         settlingCargo.Remove(id);
         return id;
     }
@@ -482,6 +482,7 @@ public sealed partial class Mod
             // Inventory, containers and the player's hand now own this body's state.
             if(root.activeInHierarchy && !CargoInPlayerUse(root) && R4CargoIdentity.TryDescribe(root,false,out _))item.Release();
             changedSupports.Add(id);
+            NotifyExternalSupportChanged();
         }
         ReleaseAboardEmitters(root);
         ForgetSavedCargo(root);
@@ -537,6 +538,7 @@ public sealed partial class Mod
         }
         CarryWarmingDummyPots();
         CarryPendingPlacement();
+        CarryExternalMounts();
     }
 
     static void HandOffNestedStanding(DeckItem item)
@@ -971,7 +973,7 @@ public sealed partial class Mod
         state.Cargo=cleaned.ToArray();
     }
 
-    static void LoadCargo(SavedShip state)
+    static void LoadCargo(SavedShip state,string? previousShipRegion=null)
     {
         legacyRecovery=null;
         NormalizeLegacyDummyPotCargo(state);
@@ -988,6 +990,8 @@ public sealed partial class Mod
         deferShadowPurge=true;
         try{
             FitPendingInterior(wholeCabin:true);
+            RestoreExternalMounts(state,previousShipRegion);
+            Physics.SyncTransforms();
             if(signalDescent==null)TickCargo();
             else if(missingCargo.Count>0)FindSavedCargo();
         }finally{
@@ -1234,6 +1238,7 @@ public sealed partial class Mod
             }
         }
         if(inactive!=null)checkStandingItems.UnionWith(inactive);
+        NotifyExternalSupportChanged();
     }
 
     static void CheckLostSupports(float now)
@@ -1382,6 +1387,7 @@ public sealed partial class Mod
 
     internal static void CarrySettlingCargo(Vector3 oldShipPos,Quaternion oldShipRot,Vector3 nextShipPos,Quaternion nextShipRot)
     {
+        CarryExternalSettlingPreview(oldShipPos,oldShipRot,nextShipPos,nextShipRot);
         if(settlingCargo.Count==0 || ship?.Root==null)return;
         var invOld=Quaternion.Inverse(oldShipRot);
         var rotDelta=nextShipRot*invOld;
@@ -1411,7 +1417,7 @@ public sealed partial class Mod
             cargoRetryAt=now+2;
         }
         if(deckScanUntil>0 && now>=deckScanAt && now<=deckScanUntil){FindLegacyCargo();deckScanAt=now+2;}
-        CheckLostSupports(now);UpdateChangedSupports();FallLooseProps(Time.time);
+        CheckLostSupports(now);UpdateChangedSupports();TickExternalMounts();FallLooseProps(Time.time);
         if(settlingCargo.Count==0)return;
         foreach(var entry in settlingCargo.ToArray()){
             var (root,until)=entry.Value;
@@ -1445,7 +1451,18 @@ public sealed partial class Mod
         flightColliderCache.Clear();
         retiredFactoryKettleIds.Clear();
         ClearCargoSlotHooks();
+        ResetExternalMounts();
     }
+    internal static bool IsExternallyManagedCargo(GameObject root){bool managed=false;CheckExternallyManagedCargo(root,ref managed);return managed;}
+    static partial void CheckExternallyManagedCargo(GameObject root,ref bool managed);
+    static bool OwnsExternalMountCollider(Collider c){bool owned=false;CheckExternalMountCollider(c,ref owned);return owned;}
+    static partial void CheckExternalMountCollider(Collider c,ref bool owned);
+    static partial void CarryExternalMounts();
+    static partial void CarryExternalSettlingPreview(Vector3 oldShipPos,Quaternion oldShipRot,Vector3 nextShipPos,Quaternion nextShipRot);
+    static partial void NotifyExternalSupportChanged();
+    static partial void RestoreExternalMounts(SavedShip state,string? previousShipRegion);
+    static partial void TickExternalMounts();
+    static partial void ResetExternalMounts();
     static partial void ResetCargoPlacement();
     static partial void ResetCargoSafehouse();
     static partial void CarryPendingPlacement();

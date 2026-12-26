@@ -12,10 +12,12 @@ public sealed partial class Mod
     static string? suppressedIceCrackingAudio;
     static float stationaryNavSeconds;
 
+    static partial void ResetHornScare();
     static void ResetHazardShieldState()
     {
         suppressedIceCrackingAudio = null;
         stationaryNavSeconds = 0f;
+        ResetHornScare();
     }
 
     static bool ReadyForWildlifeNavCarve()
@@ -68,7 +70,7 @@ public sealed partial class Mod
 
     static bool ShipOrCargoCollider(Collider? c)
         => c != null && ActiveHullForProtection() &&
-           (ship!.Owns(c) || c.transform.IsChildOf(ship.Root.transform) || DeckOwns(c.transform));
+           (ship!.Owns(c) || c.transform.IsChildOf(ship.Root.transform) || DeckOwns(c.transform) || OwnsExternalMountCollider(c));
 
     static void ReleaseForNativeInterrupt()
     {

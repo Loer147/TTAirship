@@ -129,6 +129,7 @@ public sealed partial class Mod
     static void StopSystems()
     {
         ResetFlightImpact();
+        ResetHornScare();
         cockpit.Release();
         cabinEnvironment?.Dispose();cabinEnvironment=null;
         try{cabinSnow?.Dispose();}catch(Exception error){snowDisplay.Failed(error);}
@@ -303,6 +304,9 @@ public sealed partial class Mod
                 burning,fireHeat,minutes,(running?actualAirspeed:0f)/3.6f);
             audio.SetHorn(cockpit.HoldingHorn);
         }catch(Exception error){soundInputs.Failed(error);audio.SetPaused(true);}
+        bool hornBlowing=cockpit.HoldingHorn && !R4WorldSimulation.ShouldSuspendAirshipAudio(in sim);
+        if(hornScareDisplay.Ready)try{TickHornScare(hornBlowing);}
+        catch(Exception error){hornScareDisplay.Failed(error);}
     }
     // Advance only thermal time here. A save can arrive after a control change
     // but before the next frame, or while the native fire is still loading.

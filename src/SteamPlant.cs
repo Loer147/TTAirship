@@ -102,6 +102,20 @@ public sealed class SteamPlant
         GasCharge = NeutralGasCharge;
     }
 
+    internal void SettleForAirwayArrival()
+    {
+        SideSpeed = 0f;
+        TurnRate = TurnAcceleration = 0f;
+        YokeTurn = Rudder = RudderRate = 0f;
+        YokePull = Elevator = ElevatorRate = 0f;
+        Pitch = PitchRate = 0f;
+        if (ForwardSpeed < 0f) ForwardSpeed = 0f;
+        if (GearLeft < 0) { GearLeft = 0; ThrottleLeft = Math.Max(0f, ThrottleLeft); RpmLeft = RpmRateLeft = ShaftBrakeLeft = 0f; }
+        if (GearRight < 0) { GearRight = 0; ThrottleRight = Math.Max(0f, ThrottleRight); RpmRight = RpmRateRight = ShaftBrakeRight = 0f; }
+        if (RpmLeft < 0f) RpmLeft = RpmRateLeft = 0f;
+        if (RpmRight < 0f) RpmRight = RpmRateRight = 0f;
+    }
+
     // The closed firebox banks the fire through 10% draft. As the damper
     // opens, the fuel cost joins the ordinary fire at the 25% setting.
     [JsonIgnore] public float FuelDurationScale { get; set; } = 1f;

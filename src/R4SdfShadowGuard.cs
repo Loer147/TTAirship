@@ -54,6 +54,7 @@ public sealed partial class Mod
             {
                 if (item.Root != null) SuspendRenderers(item.Root, hidden);
             }
+            R4TraderMoving.SuspendAboardRenderers(go => SuspendRenderers(go, hidden));
             foreach (var pending in missingCargo)
             {
                 if (pending == null || (pending.NativeRegion != null && pending.NativeRegion != scene)) continue;
@@ -166,7 +167,8 @@ public sealed partial class Mod
             bool owned = (shipRoot != null && tr.IsChildOf(shipRoot))
                 || (standbyRoot != null && tr.IsChildOf(standbyRoot))
                 || (signalRoot != null && tr.IsChildOf(signalRoot))
-                || DeckOwns(tr);
+                || DeckOwns(tr)
+                || R4TraderMoving.OwnsAboardTransform(tr);
             if (owned)
             {
                 list.RemoveAt(i);

@@ -214,6 +214,7 @@ public sealed partial class Mod
         try{
             if(signalDescent!=null){Notice(L10n.Pick("飞艇正在降落，请等待落稳。","Your airship is landing. Wait for it to touch down."));return false;}
             if(!WorldReady() || voyage.Passage!=null || scene!=GameManager.m_ActiveScene)return false;
+            if(R4TraderMoving.BlocksSignalSummon(out var busyTrader)){Notice(busyTrader);return false;}
             if(aboard || GameManager.GetWeatherComponent().IsIndoorScene() ||
                 siInterior?.Invoke(null,null) is string interior && interior.Length>0){
                 Notice(L10n.Pick("请到室外空旷平坦的地面点燃信号棒。","Light the signal flare outdoors on open, level ground."));return false;
@@ -228,6 +229,7 @@ public sealed partial class Mod
                     "Your airship has older cargo waiting in its parked region — board it there once first. Your signal flare was kept."));return false;
             }
             var hull=previous??StandbyHull(voyageSlot,state.InteriorVersion==14);
+            probingSignalLanding=true;
             ship=hull;
             float priorLadder=hull.GetRigValue("boarding.ladder");
             float priorTilt=hull.GetRigValue("thrust.tilt");
@@ -318,6 +320,7 @@ public sealed partial class Mod
                 pendingSignal=new(flare,hull,sky,landing,q,state,previous==null);
                 return true;
             }finally{
+                probingSignalLanding=false;
                 ship=previous;
                 if(previous!=null){
                     hull.Root.transform.SetPositionAndRotation(priorPos,priorRot);
@@ -367,8 +370,9 @@ public sealed partial class Mod
         var pm=GameManager.GetPlayerManagerComponent();
         var hand=pm!=null?pm.m_ItemInHands:null;
         lastSignalHand=hand!=null && hand.m_FlareItem==plan.Flare?hand:null;
+        string previousShipRegion=voyage.Region;
         var state=plan.Initialize?plan.State:Snapshot();
-        if(plan.Initialize)PreserveRemoteCargo(state,voyage.Region);
+        if(plan.Initialize)PreserveRemoteCargo(state,previousShipRegion);
         else if(!CommitCargoForTravel(state,out var why)){
             SignalFlare.MakeFresh(plan.Flare);lastSignalHand=null;Notice(why);return;
         }
@@ -392,9 +396,13 @@ public sealed partial class Mod
             maxRadius=ship.MaxRadius;
             R4CabinShape.Prepare(ship.Data);
             StartInterior(state.InteriorPending??Array.Empty<int>());
-            LoadCargo(state);
+            LoadCargo(state,previousShipRegion);
+            ship.Sound.Prepare(ship);
+        }else{
+            fireboxPosition=state.Plant.FireboxAngle;fillPosition=state.Plant.FillLid;
+            ship.Fixtures.UpdateAtmosphere(null,1f,0f,outsideFlightObstacle);
+            ship.Sound.Start(ship,state.Plant);
         }
-        ship.Sound.Prepare(ship);
         ship.Sound.SignalWind(0,0,start:true);
         CarryDeckItems();Physics.SyncTransforms();
         signalStartFrame=Time.frameCount;
@@ -422,7 +430,10 @@ public sealed partial class Mod
         if(signalElapsed<SignalFlare.DescentSeconds)return true;
         // The slot stores the landing point throughout the animation, including if the player leaves the map.
         if(descent.Initialize)StartSystems(descent.State);
-        else{ResetInstruments();ResetFlightImpact();nextLadderGroundProbe=retryBoardingAfter=0;}
+        else{
+            ResetInstruments();ResetFlightImpact();nextLadderGroundProbe=retryBoardingAfter=0;
+            ApplyRig(0);Physics.SyncTransforms();descent.Hull.Sound.Start(descent.Hull,plant);
+        }
         signalDescent=null;
         Notice(L10n.Pick("飞艇已落稳，可以登艇。","Your airship has landed. You can board now."));return true;
     }

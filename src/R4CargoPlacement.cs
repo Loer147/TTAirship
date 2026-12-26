@@ -18,7 +18,7 @@ public sealed partial class Mod
             h.Patch(original,prefix:before==null?null:new HarmonyMethod(typeof(Mod),before),
                 postfix:after==null?null:new HarmonyMethod(typeof(Mod),after){priority=HarmonyLib.Priority.Last});
         }
-        Hook(typeof(PlayerManager),"StartPlaceMesh",nameof(CanStartMovingCargo),nameof(CargoMeshStarted),typeof(GameObject),typeof(float),typeof(PlaceMeshFlags),typeof(PlaceMeshRules));
+        Hook(typeof(PlayerManager),"StartPlaceMesh",nameof(CanEnterMeshPlacement),nameof(CargoMeshStarted),typeof(GameObject),typeof(float),typeof(PlaceMeshFlags),typeof(PlaceMeshRules));
         Hook(typeof(PlayerManager),"DoPositionCheck",nameof(CargoBeforePositionCheck),nameof(CargoAfterPositionCheck));
         Hook(typeof(PlayerManager),"CalculateGhostedMeshValidPosition",nameof(CargoBeforeGhostedPositionValidation),null,typeof(RaycastHit));
         Hook(typeof(PlayerManager),"IsHitPointOutOfBounds",nameof(CargoObservePlacementHit),null,typeof(RaycastHit));
@@ -76,8 +76,13 @@ public sealed partial class Mod
             }
         }
         var name=c.gameObject.name;
-        return name=="PerfectPlacementProbe" || name=="PerfectPlacementFurnitureProbe" || name=="PerfectPlacementVisualShape";
+        if(name=="PerfectPlacementProbe" || name=="PerfectPlacementFurnitureProbe" || name=="PerfectPlacementVisualShape" || name=="TraderMoving_Preview")
+            return true;
+        bool extPreview=false;
+        CheckExternalPlacementCollider(c,ref extPreview);
+        return extPreview;
     }
+    static partial void CheckExternalPlacementCollider(Collider c,ref bool isPreview);
 
     static bool CargoInNativeUse(GameObject root)
     {
@@ -452,6 +457,15 @@ public sealed partial class Mod
     }
 
     static bool CargoBeforeTransfer(Component __0)=>hydratingCargo || __0==null || CanStartMovingCargo(__0.gameObject);
+
+    static partial void CheckMeshPlacementBlocked(ref bool blocked);
+    static bool MeshPlacementBlockedByPosture(){bool b=false;CheckMeshPlacementBlocked(ref b);return b;}
+    static bool CanEnterMeshPlacement(GameObject __0,ref bool __result)
+    {
+        if(!hydratingCargo && MeshPlacementBlockedByPosture()){__result=false;return false;}
+        if(!CanStartMovingCargo(__0)){__result=false;return false;}
+        return true;
+    }
 
     static bool CanStartMovingCargo(GameObject __0)
     {

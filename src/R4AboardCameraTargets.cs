@@ -10,10 +10,41 @@ internal static class R4AboardCameraTargets
     static Vector3 CarryPoint(Vector3 world, Pose oldPose, Pose nextPose)
         => U(FlightKinematics.Carry(N(world), oldPose, nextPose));
 
+    static float Wrap360(float deg)
+    {
+        deg %= 360f;
+        if (deg < 0f) deg += 360f;
+        return deg;
+    }
+
+    internal static void CarryYawLimits(vp_FPSCamera? fpsCamera, float yawDegrees)
+    {
+        if (fpsCamera == null || Mathf.Abs(yawDegrees) <= .00001f) return;
+        var def = fpsCamera.DefaultRotationYawLimit;
+        var cur = fpsCamera.RotationYawLimit;
+        if (cur != def)
+        {
+            fpsCamera.RotationYawLimit = new Vector2(
+                Wrap360(cur.x + yawDegrees),
+                Wrap360(cur.y + yawDegrees));
+        }
+        if (fpsCamera.m_LockRotationLimit)
+        {
+            var locked = fpsCamera.m_LockedRotationYawLimit;
+            if (locked != def)
+            {
+                fpsCamera.m_LockedRotationYawLimit = new Vector2(
+                    Wrap360(locked.x + yawDegrees),
+                    Wrap360(locked.y + yawDegrees));
+            }
+        }
+    }
+
     internal static void Carry(Pose oldPose, Pose nextPose, Quaternion oldRotation, Quaternion nextRotation,
         float yawDegrees, Transform? playerRoot, vp_FPSCamera? fpsCamera)
     {
-        if (GameManager.GetPlayerAnimationComponent() is {} pa && pa != null && pa.m_LookAtActive)
+        var pa = GameManager.GetPlayerAnimationComponent();
+        if (pa != null && pa.m_LookAtActive)
         {
             pa.m_LookAtTarget = CarryPoint(pa.m_LookAtTarget, oldPose, nextPose);
         }
@@ -72,5 +103,55 @@ internal static class R4AboardCameraTargets
             timed.m_CameraTargetOrientation = yawRotation * timed.m_CameraTargetOrientation;
             pm.m_LookAtTargetForTime = timed;
         }
+
+        CarryActivePlayerTimeline(oldPose, nextPose, hasRotation, deltaRotation, hasYaw, yawDegrees, fpsCamera, pa);
+    }
+
+    static void CarryActivePlayerTimeline(Pose oldPose, Pose nextPose, bool hasRotation, Quaternion deltaRotation,
+        bool hasYaw, float yawDegrees, vp_FPSCamera? fpsCamera, PlayerAnimation? pa)
+    {
+        try
+        {
+            if (!Il2CppTLD.Trader.TraderRadio.s_IsOnRadio && !TLD_TimelineDirector.s_IsGameplayPlayerTimelineActive)
+                return;
+
+            if (pa != null && pa.m_CinematicRefPotsitionInitialized)
+            {
+                pa.m_WorldSpaceViewRefPosition = CarryPoint(pa.m_WorldSpaceViewRefPosition, oldPose, nextPose);
+                if (hasRotation)
+                    pa.m_WorldSpaceViewRefRotation = deltaRotation * pa.m_WorldSpaceViewRefRotation;
+            }
+
+            if (GameManager.GetPlayerTimelineDirector() is { } dir && dir != null)
+            {
+                if (dir.m_IsPlaying)
+                {
+                    dir.m_FPPositionOnPlay = CarryPoint(dir.m_FPPositionOnPlay, oldPose, nextPose);
+                    if (hasRotation)
+                        dir.m_FPRotationOnPlay = deltaRotation * dir.m_FPRotationOnPlay;
+                }
+                if (dir.GetComponent<TimelinePlayback>() is { } tp && tp != null && tp.m_TimelineBeingPlayedOnPlayer)
+                {
+                    tp.m_PlayerSyncStartPosition = CarryPoint(tp.m_PlayerSyncStartPosition, oldPose, nextPose);
+                    if (hasRotation)
+                    {
+                        tp.m_PlayerSyncStartRotation = deltaRotation * tp.m_PlayerSyncStartRotation;
+                        tp.m_OriginalCameraRotation = deltaRotation * tp.m_OriginalCameraRotation;
+                    }
+                    if (hasYaw)
+                    {
+                        var origLim = tp.m_OriginalCameraYawLimit;
+                        var defLim = fpsCamera != null ? fpsCamera.DefaultRotationYawLimit : new Vector2(-360f, 360f);
+                        if (origLim != Vector2.zero && origLim != defLim)
+                        {
+                            tp.m_OriginalCameraYawLimit = new Vector2(
+                                Wrap360(origLim.x + yawDegrees),
+                                Wrap360(origLim.y + yawDegrees));
+                        }
+                    }
+                }
+            }
+        }
+        catch { }
     }
 }

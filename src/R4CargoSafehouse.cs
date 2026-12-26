@@ -11,6 +11,12 @@ public sealed partial class Mod
         && GameManager.GetPlayerManagerComponent()?.PlayerIsDead()==false;
     static partial void CheckOtherInteriorActive(ref bool active);
     internal static bool IsOtherInteriorActive(){bool active=false;CheckOtherInteriorActive(ref active);return active;}
+    static partial void CheckSafehouseKeyYield(ref bool yieldKey);
+    internal static bool ShouldYieldSafehouseKey(){bool y=false;CheckSafehouseKeyYield(ref y);return y;}
+    static partial void CheckCabinCustomizationBlocked(ref bool blocked);
+    internal static bool IsCabinCustomizationBlocked(){bool b=false;CheckCabinCustomizationBlocked(ref b);return b;}
+    static partial void CheckExternalPlacementPreview(GameObject? go,ref bool isPreview);
+    internal static bool IsExternalPlacementPreview(GameObject? go){bool p=false;CheckExternalPlacementPreview(go,ref p);return p;}
     static partial void ResetCargoSafehouse() => R4CargoSafehouse.Reset();
 }
 
@@ -21,6 +27,7 @@ internal sealed partial class R4CabinEnvironment
     internal bool ContainsCargoPoint(Vector3 world) => shipRoot!=null && R4CabinShape.Contains(shipRoot.InverseTransformPoint(world));
     internal bool ContainsCabinCargoPoint(Vector3 world) => shipRoot!=null && R4CabinShape.ContainsCabinCargo(shipRoot.InverseTransformPoint(world));
     internal bool IsCabinFurniture(DecorationItem item) => shipRoot!=null && item!=null && !item.transform.IsChildOf(shipRoot)
+        && !Mod.IsExternallyManagedCargo(item.gameObject)
         && (Mod.IsFittedInteriorRoot(item.gameObject) || Mod.IsRegisteredDeckCargo(item.gameObject) || ContainsCabinCargoPoint(item.transform.position));
     partial void LeaveCargoCustomization() => R4CargoSafehouse.Leave(this);
 }
@@ -30,6 +37,8 @@ internal sealed partial class R4CabinEnvironment
 internal static class R4CargoSafehouse
 {
     static R4CabinEnvironment? editing;
+    static int lastStopFrame = -1;
+    internal static int LastStopFrame => lastStopFrame;
     internal static bool EditingCabin
     {
         get
@@ -38,7 +47,7 @@ internal static class R4CargoSafehouse
             return editing!=null;
         }
     }
-    internal static void Reset() => editing=null;
+    internal static void Reset(){editing=null;lastStopFrame=-1;}
 
     internal static void Install(HarmonyLib.Harmony harmony)
     {
@@ -48,6 +57,7 @@ internal static class R4CargoSafehouse
             harmony.Patch(target,prefix:prefix==null?null:new HarmonyMethod(typeof(R4CargoSafehouse),prefix),
                 postfix:postfix==null?null:new HarmonyMethod(typeof(R4CargoSafehouse),postfix));
         }
+        Hook(typeof(SafehouseManager),"TryStartCustomizing",prefix:nameof(CanStartCustomizing));
         Hook(typeof(SafehouseManager),"StartCustomizing",prefix:nameof(Starting),postfix:nameof(Started));
         Hook(typeof(SafehouseManager),"InCustomizableSafehouse",postfix:nameof(CabinEligible));
         Hook(typeof(SafehouseManager),"StopCustomizing",prefix:nameof(Stopped));
@@ -61,18 +71,33 @@ internal static class R4CargoSafehouse
         Hook(typeof(DecorationItem),"PerformAlternativeInteraction",prefix:nameof(CanOperateDecoration));
     }
 
-    static void Starting()
+    static bool CanStartCustomizing(ref bool __result)
     {
+        if(Mod.IsCabinCustomizationBlocked() || (Mod.CargoCabin?.CargoRoomActive==true && Mod.ShouldYieldSafehouseKey())){
+            __result=false;
+            return false;
+        }
+        return true;
+    }
+
+    static bool Starting()
+    {
+        if(Mod.IsCabinCustomizationBlocked()){editing=null;return false;}
         var cabin=Mod.CargoCabin;
-        editing=cabin?.CargoRoomActive==true ? cabin : null;
+        if(cabin?.CargoRoomActive==true){
+            if(Mod.ShouldYieldSafehouseKey()){editing=null;return false;}
+            editing=cabin;
+        }else editing=null;
+        return true;
     }
     static void Started(SafehouseManager __instance){if(!__instance.IsCustomizing())editing=null;}
     static void CabinEligible(ref bool __result)
     {
-        if(!__result && Mod.CargoCabin?.CargoRoomActive==true)__result=true;
+        if(!__result && Mod.CargoCabin?.CargoRoomActive==true)
+            __result=true;
     }
 
-    static void Stopped() => editing=null;
+    static void Stopped(){editing=null;lastStopFrame=Time.frameCount;}
 
     internal static void Leave(R4CabinEnvironment cabin)
     {
@@ -108,7 +133,7 @@ internal static class R4CargoSafehouse
     static void HitOutside(PlayerManager __instance,RaycastHit __0,ref bool __result)
     {
         var cabin=Mod.CargoCabin;
-        if(cabin?.CargoRoomActive!=true || (editing!=cabin && __instance.m_ObjectToPlaceDecorationItem==null))return;
+        if(cabin?.CargoRoomActive!=true || (editing!=cabin && __instance.m_ObjectToPlaceDecorationItem==null && !Mod.IsExternalPlacementPreview(__instance.m_ObjectToPlace)))return;
         // Override just the native region-boundary test. Floor/wall categories,
         // obstacles, overlap checks and placement limits are evaluated separately.
         __result=__0.collider==null || !(cabin.ContainsCabinCargoPoint(__0.point) ||
@@ -129,7 +154,8 @@ internal static class R4CargoSafehouse
     static bool BlockedShoreAccessToCabinFurniture(DecorationItem? item)
         => !EditingCabin && item!=null &&
            GameManager.GetSafehouseManager() is {} sh && sh.IsCustomizing() &&
-           Mod.CargoCabin is { CargoRoomActive: false } parked && parked.IsCabinFurniture(item);
+           Mod.CargoCabin is { CargoRoomActive: false } parked &&
+           (parked.IsCabinFurniture(item) || (Mod.IsExternallyManagedCargo(item.gameObject) && parked.ContainsCabinCargoPoint(item.transform.position)));
 
     static void DecorationEnabled(DecorationItem __instance,ref bool __result)
     {

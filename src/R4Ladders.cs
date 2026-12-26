@@ -248,6 +248,12 @@ public sealed partial class Mod
     static void BeginClimb(bool outside)
     {
         if(controls.Seated || OnLadder || ship==null || player==null || capsule==null)return;
+        if(R4TraderMoving.IsPlacing() || (!outside && R4TraderMoving.IsCarryingOrPlacing())){
+            Notice(outside
+                ? L10n.Pick("请先完成或取消手头设备的摆放，再攀爬登艇梯。","Finish or cancel placing the device before climbing the boarding ladder.")
+                : L10n.Pick("请先把怀里的设备放下，再攀爬锅炉检修梯。","Set down what you're carrying before climbing the boiler ladder."));
+            return;
+        }
         // On a slope the rails can already meet the terrain before rotating
         // upright. The clear climbing side stays outside the platform edge.
         if(outside && (!ladderDown || ladderPosition<PlatformOut-.001f)){

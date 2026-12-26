@@ -30,18 +30,18 @@ public sealed partial class Mod
             asset.UpdateRig();
             var extents=asset.FlightBounds.extents;
             arrivalClearance=Mathf.Max(extents.x,extents.z)+12f;
-            var basePos=U(R4AirRoutes.ArrivalCenter(endpoint,arrivalClearance,passage.Lateral,passage.Height));
+            var basePos=U(R4AirRoutes.ArrivalCenter(endpoint,arrivalClearance,0f,passage.Height));
             basePos.y=Mathf.Max(basePos.y,endpoint.MinRootY);
             float probeTop=Mathf.Max(basePos.y,endpoint.ApproachY)+260f;
             if(SurfaceBelow(new Vector3(basePos.x,probeTop,basePos.z),probeTop-basePos.y+120f,out var ground))
                 basePos.y=Mathf.Max(basePos.y,ground.point.y-bottomY+6f);
             nextArrivalPosition=basePos;
             arrivalEndpoint=endpoint;
-            arrivalYaw=Bearing(-U(endpoint.Outward))+passage.HeadingOffset;
+            arrivalYaw=Bearing(-U(endpoint.Outward));
             arrivalAttempts=0;
         }
 
-        var rotation=Quaternion.Euler(-vessel.Pitch,arrivalYaw,0);
+        var rotation=Quaternion.Euler(0f,arrivalYaw,0);
         if(arrivalAttempts==0){
             position=nextArrivalPosition.Value;
             for(int i=0;i<8;i++){

@@ -6,14 +6,14 @@
 	"mods": [
 		{
 			"type": "mod",
-			"version": "1.1.17",
+			"version": "1.1.18",
 			"name": "TTAirship",
 			"displayName": "TTAirship - Steam-Powered Flying Base",
 			"author": "Loer147",
 			"previousAuthors": "",
 			"released": "2026-12-05",
-			"updated": "2026-12-25",
-			"downloadURL": "https://github.com/Loer147/TTAirship/releases/download/v1.1.17/TTAirship-1.1.17.zip",
+			"updated": "2026-12-26",
+			"downloadURL": "https://github.com/Loer147/TTAirship/releases/download/v1.1.18/TTAirship-1.1.18.zip",
 			"modURL": "https://github.com/Loer147/TTAirship",
 			"description": "Adds a pilotable, steam-powered airship and mobile home base to Survival Mode. Summon the ship on level ground with an Airship Signal Flare, manage water, fuel, steam pressure and propellers, cook, craft, cure hides/saplings and arrange furniture inside the cabin, and fly across Great Bear Island (including Tales from the Far Territory and Iron Road DLC regions). Supports English and Chinese.",
 			"tags": "airship, flying base, mobile base, steam, travel, vehicle, safehouse, bilingual",
@@ -34,8 +34,8 @@
 			"status": {
 				"working": true,
 				"beta": false,
-				"patchnotes": "v1.1.17: Fixed the washroom medicine cabinet facing into the wall (including automatic orientation repair for untouched cabinets on existing saves), made cabin wall paintings, posters, trophies, pelts and plaques mount flush against walls (showing red on the wall when overlapping steel beams, windows, doors or nearby furniture instead of floating in mid-air, while allowing narrow plaques directly on vertical steel beam faces), and replaced the coarse steam boiler box collider with fitted multi-part colliders for clean item placement on boiler corners and ledges.",
-				"notes": "Open TTAirship-1.1.17.zip and extract both the Mods and Plugins folders into your TheLongDark game directory (supports TLD 2.58-2.61; DLC regions are supported when the corresponding DLC is installed).",
+				"patchnotes": "v1.1.18: Added wildlife-scaring steam whistle (hold H while seated or click the console whistle button; 75 m for wolves/timberwolves/deer and 50 m for bears/moose, excluding cougars, aurora wildlife and challenge bears), centered and straightened bow on cross-region airway arrivals to prevent bounce-back, added zero-hard-dependency TraderMoving compatibility (carried trader radios and exchange boxes travel, cross regions, and summon with the airship while keeping closed box locks and mid-flight radio calls), and fixed standing RMB interaction filtering, same-region signal descent sound/beam reset, and seated/ladder item placement and customization guards.",
+				"notes": "Open TTAirship-1.1.18.zip and extract both the Mods and Plugins folders into your TheLongDark game directory (supports TLD 2.58-2.61; DLC regions are supported when the corresponding DLC is installed).",
 				"issues": ""
 			},
 			"testedon": {

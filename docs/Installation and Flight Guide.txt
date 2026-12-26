@@ -1,6 +1,6 @@
-TTAirship 1.1.17 for The Long Dark
+TTAirship 1.1.18 for The Long Dark
 
-The airship is a mobile base for Survival Mode. It comes with a workbench, a cooking stove and room for your supplies (hides, guts and saplings also cure indoors inside the cabin). Press Y inside the cabin to rearrange the furniture.
+The airship is a mobile base for Survival Mode. It comes with a workbench, a cooking stove and room for your supplies (hides, guts and saplings also cure indoors inside the cabin). Press Y inside the cabin to rearrange the furniture. If TraderMoving is installed, a trader radio or exchange box placed aboard travels with the airship across regions and signal summons.
 
 Installation and settings
 
@@ -33,7 +33,7 @@ Click the pilot's chair to sit down. Move the gas lever left to fill the envelop
 
 A and D steer left and right. While moving forward, W pitches the nose down and S pitches it up. In first person you can hold the wheel with the left mouse button, drag sideways to steer and scroll up or down for nose-up or nose-down pitch. Release it to center the controls. Hold the right mouse button to magnify the view. C switches cameras. In third person, move the mouse to orbit and scroll to change camera distance.
 
-The synchronizer links thrust and gear selection on both sides. Turn it off for tighter turns. To turn right on the spot, set the left propeller to forward, the right to reverse and apply equal thrust. Wait for each propeller to stop before shifting it into the opposite gear.
+The synchronizer links thrust and gear selection on both sides. Turn it off for tighter turns. To turn right on the spot, set the left propeller to forward, the right to reverse and apply equal thrust. Wait for each propeller to stop before shifting it into the opposite gear. Hold H while seated (or click the steam whistle button on the console) to sound the whistle and scare off nearby wildlife when parked or hovering low—including wolves, timberwolves, deer, bears and moose (except cougars and aurora wildlife).
 
 Under way
 

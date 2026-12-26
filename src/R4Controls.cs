@@ -21,8 +21,8 @@ internal sealed class R4Controls
     string? pointed, grabbed, holdTarget;
 
     float trackFraction, balanceClickTravel, holdElapsed, holdRequired;
-    bool keyboardYoke, pendingBalanceClick, showAimDot;
-    int aimFrame = -1, aimMode;
+    bool keyboardYoke, keyboardHorn, pendingBalanceClick, showAimDot, rightClickHeld;
+    int aimFrame = -1, aimMode, rightClickFrame = -1;
 
     public bool CapturingMouse => grabbed != null || holdTarget != null;
     public bool HoldingAction => holdTarget != null;
@@ -30,9 +30,19 @@ internal sealed class R4Controls
     public float HoldElapsed => holdElapsed;
     public float HoldRequired => holdTarget != null ? holdRequired : 0f;
     public bool HoveringHoldTarget => grabbed == null && R4NativeClickHold.IsHoldTarget(pointed);
-    internal bool HoldingHorn => grabbed == "controls.horn";
+    internal bool HoldingHorn => grabbed == "controls.horn" || keyboardHorn;
     public bool YokeHeld => grabbed == "yoke.turn" || keyboardYoke;
     public bool HasTarget => pointed != null;
+    public bool HasRightClickTarget(SteamPlant plant)
+        => pointed is ("boiler.firebox" or "boiler.fire") && plant.FireboxAngle > 0f
+        || pointed is ("boiler.fill_lid" or "boiler.water") && plant.FillLid > 0f;
+    public bool RefreshRightClickCapture()
+    {
+        if (rightClickHeld && Time.frameCount != rightClickFrame &&
+            (Input.GetMouseButtonDown(1) || (!Input.GetMouseButton(1) && !Input.GetMouseButtonUp(1))))
+            rightClickHeld = false;
+        return rightClickHeld;
+    }
     public bool ShowAimDot => showAimDot || CapturingMouse;
     public string? Target => grabbed ?? holdTarget ?? pointed;
 
@@ -49,8 +59,11 @@ internal sealed class R4Controls
         grabbedCollider = pointedCollider = null;
         holdElapsed = holdRequired = 0f;
         keyboardYoke = false;
+        keyboardHorn = false;
         pendingBalanceClick = false;
         showAimDot = false;
+        rightClickHeld = false;
+        rightClickFrame = -1;
         aimFrame = -1;
     }
 
@@ -217,7 +230,9 @@ internal sealed class R4Controls
 
     public bool Update(SteamPlant plant, bool seated, bool thirdPerson, Action<string> dispatch, Action<string> notice)
     {
+        RefreshRightClickCapture();
         keyboardYoke = false;
+        keyboardHorn = false;
         bool consumed = false;
         if (grabbed != null && (!Input.GetMouseButton(0) || thirdPerson))
         {
@@ -274,22 +289,21 @@ internal sealed class R4Controls
             {
                 float duration = R4NativeClickHold.HoldDuration(pointed);
                 if (duration > 0f) { holdTarget = pointed; holdElapsed = 0f; holdRequired = duration; }
-                else if (pointed.StartsWith("map.",StringComparison.Ordinal)) dispatch(pointed);
+                else if (pointed.StartsWith("map.",StringComparison.Ordinal)) { dispatch(pointed); return true; }
                 else Begin(plant, dispatch);
                 consumed = true;
             }
-            else if (Input.GetMouseButtonDown(1) && (pointed is "boiler.firebox" or "boiler.fire" or "boiler.fill_lid" or "boiler.water"))
+            else if (Input.GetMouseButtonDown(1) && HasRightClickTarget(plant))
             {
-                if (pointed is "boiler.firebox" or "boiler.fire")
-                {
-                    if (plant.FireboxAngle > 0) dispatch("boiler.firebox.close");
-                }
-                else if (plant.FillLid > 0) dispatch("boiler.fill_lid.close");
+                rightClickHeld = true;
+                rightClickFrame = Time.frameCount;
+                dispatch(pointed is "boiler.firebox" or "boiler.fire" ? "boiler.firebox.close" : "boiler.fill_lid.close");
                 consumed = true;
             }
         }
         if (seated)
         {
+            keyboardHorn = Input.GetKey(KeyCode.H);
             float dt = Mathf.Clamp(Time.unscaledDeltaTime, 0, .1f);
             bool forward = Input.GetKey(KeyCode.UpArrow) || Input.GetKey(KeyCode.PageUp);
             bool aft = Input.GetKey(KeyCode.DownArrow) || Input.GetKey(KeyCode.PageDown);
@@ -519,8 +533,8 @@ internal sealed class R4Controls
     {
         var camera=thirdPerson?L10n.Pick("鼠标环绕　滚轮缩放","Mouse to orbit · Scroll to zoom")
             :L10n.Pick("按住驾驶盘横拖转向、滚轮俯仰　按住右键放大","Hold LMB on yoke, drag to steer, scroll to pitch · Hold RMB to zoom");
-        return camera+L10n.Pick("　W/S 俯仰　A/D 转向\nC 切换视角　↑/↓ 前后移座　Z/X 调高低　空格离座",
-            " · W/S pitch · A/D steer\nC change view · ↑/↓ slide seat · Z/X seat height · Space stand up");
+        return camera+L10n.Pick("　W/S 俯仰　A/D 转向　H 鸣笛\nC 切换视角　↑/↓ 前后移座　Z/X 调高低　空格离座",
+            " · W/S pitch · A/D steer · H whistle\nC change view · ↑/↓ slide seat · Z/X seat height · Space stand up");
     }
 
     public string GetHint(SteamPlant plant) => Target switch

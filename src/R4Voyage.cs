@@ -22,7 +22,7 @@ public sealed partial class Mod
     static R4AirRoutes.Endpoint? deferredGate;
     static float nextGateRetry;
     static string deferredReason="";
-    static bool deferredForOpenOverlay;
+    static bool deferredForOpenOverlay,deferredForTraderInteraction;
 
     void InstallVaultGuard()
     {
@@ -314,9 +314,15 @@ public sealed partial class Mod
             if(deferredForOpenOverlay && !InterfaceManager.IsOverlayActiveImmediate()){
                 deferredForOpenOverlay=false;
                 nextGateRetry=0;
+            }else if(deferredForTraderInteraction && !R4TraderMoving.BlocksRegionCrossing(out _)){
+                deferredForTraderInteraction=false;
+                nextGateRetry=0;
             }else return;
-        }else if(deferredForOpenOverlay && !InterfaceManager.IsOverlayActiveImmediate()){
-            deferredForOpenOverlay=false;
+        }else{
+            if(deferredForOpenOverlay && !InterfaceManager.IsOverlayActiveImmediate())
+                deferredForOpenOverlay=false;
+            if(deferredForTraderInteraction && !R4TraderMoving.BlocksRegionCrossing(out _))
+                deferredForTraderInteraction=false;
         }
         if(!RidingHull()){ClearDeferredGate();return;}
         switch(R4WorldSimulation.EvaluateAirwayGate(SampleWorldSimulation())){
@@ -332,12 +338,13 @@ public sealed partial class Mod
     }
 
     static bool HoldingAtAirwayForOverlay()
-        => deferredForOpenOverlay && deferredGate!=null && RidingHull()
-           && InterfaceManager.IsOverlayActiveImmediate();
+        => deferredGate!=null && RidingHull() &&
+           ((deferredForOpenOverlay && InterfaceManager.IsOverlayActiveImmediate()) ||
+            (deferredForTraderInteraction && R4TraderMoving.BlocksRegionCrossing(out _)));
 
     static float Bearing(Vector3 forward)=>Mathf.Atan2(forward.x,forward.z)*Mathf.Rad2Deg;
 
-    static void ClearDeferredGate(){deferredGate=null;deferredReason="";deferredForOpenOverlay=false;}
+    static void ClearDeferredGate(){deferredGate=null;deferredReason="";deferredForOpenOverlay=false;deferredForTraderInteraction=false;}
     static void DeferGate(R4AirRoutes.Endpoint endpoint,string reason,bool retry=true)
     {
         bool wasRetrying=!float.IsPositiveInfinity(nextGateRetry);
@@ -362,6 +369,12 @@ public sealed partial class Mod
                 DeferGate(endpoint,L10n.Pick("请先完成或取消手头物品的摆放或检视。","Finish or cancel placing/inspecting the current item first."));
                 return;
             }
+            if(R4TraderMoving.BlocksRegionCrossing(out string traderWait)){
+                deferredForTraderInteraction=true;
+                DeferGate(endpoint,traderWait);
+                return;
+            }
+            deferredForTraderInteraction=false;
             var safehouse=GameManager.GetSafehouseManager();
             if(safehouse!=null && safehouse.IsCustomizing()){
                 if(!safehouse.TryStopCustomizing() || safehouse.IsCustomizing()){
@@ -462,7 +475,8 @@ public sealed partial class Mod
         if(!TryArrivalPose(passage,source,out var position))return true;
         // Never mutate the recoverable source manifest while its destination is being built.
         var arriving=JsonSerializer.Deserialize<SavedShip>(JsonSerializer.Serialize(source))!;
-        arriving.Position=A(position);arriving.Yaw=arrivalYaw;arriving.Aboard=true;arriving.ResumeBlockedSeat=passage.Seated;
+        arriving.Position=A(position);arriving.Yaw=arrivalYaw;arriving.Pitch=0f;arriving.Aboard=true;arriving.ResumeBlockedSeat=passage.Seated;
+        arriving.Plant?.SettleForAirwayArrival();
         buildingArrival=arriving;
         Restore(arriving);
         RestorePilotView(passage);
