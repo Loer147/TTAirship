@@ -288,9 +288,9 @@ public sealed partial class Mod
         return decor!=null && (decor.m_PlacementRules & Il2CppTLD.Placement.PlaceMeshRules.AllowWallPlacement)!=0;
     }
 
-    static CargoContact? SupportedCargo(GameObject root,bool allowWall,float floorGap=.11f,bool allowCabinFallback=false,bool preferWall=false)
+    static CargoContact? SupportedCargo(GameObject root,bool allowWall,float floorGap=.11f,bool allowCabinFallback=false,bool preferWall=false,bool? isFurnitureOverride=null)
     {
-        bool isFurniture=allowWall;
+        bool isFurniture=isFurnitureOverride ?? allowWall;
         allowWall&=CanWallMountCargo(root);
         var item=root.transform;var t=ship!.Root.transform;
         var envelope=R4CabinShape.Envelope;envelope.Expand(new Vector3(9,4,5));
@@ -1187,7 +1187,8 @@ public sealed partial class Mod
                 return;
             }
         }
-        var original=SupportedCargo(root,false,.015f);
+        bool isFurniture=item.Pose.Key.Kind is "decoration" or "placeable";
+        var original=SupportedCargo(root,false,.015f,isFurnitureOverride:isFurniture);
         if(original.HasValue){
             // Vanilla breakdown may already have lowered this surface object.
             if((root.transform.position-item.LastPosition).sqrMagnitude>.000001f ||

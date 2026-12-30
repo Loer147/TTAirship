@@ -13,11 +13,15 @@ public sealed partial class Mod
     static float stationaryNavSeconds;
 
     static partial void ResetHornScare();
+    static partial void ResetSpaceExit();
+    static partial void ResetBoardingBlock();
     static void ResetHazardShieldState()
     {
         suppressedIceCrackingAudio = null;
         stationaryNavSeconds = 0f;
         ResetHornScare();
+        ResetSpaceExit();
+        ResetBoardingBlock();
     }
 
     static bool ReadyForWildlifeNavCarve()
@@ -93,6 +97,8 @@ public sealed partial class Mod
             else LetGoBoiler();
         }
         clickFrame = -1;
+        ResetSpaceExit();
+        ResetBoardingBlock();
     }
 
     static void InstallHazardShield(HarmonyLib.Harmony harmony)

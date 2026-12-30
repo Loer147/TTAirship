@@ -40,6 +40,13 @@ internal sealed partial class R4CargoPayload
         }
     }
 
+    internal static float ComputeCookedNormalizedCondition(float rawNormalized, float? cookedHp, float cookedMaxHp)
+    {
+        if (cookedHp.HasValue && float.IsFinite(cookedHp.Value) && float.IsFinite(cookedMaxHp) && cookedMaxHp > 0f)
+            return Math.Clamp(cookedHp.Value / cookedMaxHp, 0f, 1f);
+        return Math.Clamp((float.IsFinite(rawNormalized) ? rawNormalized : 0f) + 0.5f, 0f, 1f);
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     static partial void TryResolveBurntOutDummyPot(GearPlacePoint point, GearItem rawGear, string slotData, ref GearItem? cookedResult)
     {
@@ -83,7 +90,14 @@ internal sealed partial class R4CargoPayload
         if (cooked == null) return;
         try
         {
-            cooked.SetNormalizedHP(Math.Clamp(rawGear.GetNormalizedCondition(), 0f, 1f), false);
+            float? cookedHp = null;
+            float cookedMaxHp = 0f;
+            if (rawGear.GearItemData != null && cooked.GearItemData != null && cooked.GearItemData.MaxHP > 0f)
+            {
+                cookedMaxHp = cooked.GearItemData.MaxHP;
+                cookedHp = CookingPotItem.GetCookedHp(rawGear.CurrentHP, rawGear.GearItemData, cooked.GearItemData);
+            }
+            cooked.SetNormalizedHP(ComputeCookedNormalizedCondition(rawGear.GetNormalizedCondition(), cookedHp, cookedMaxHp), false);
             if (rawGear.m_FoodItem != null && cooked.m_FoodItem != null && rawGear.m_FoodItem.m_CaloriesTotal > 0f)
             {
                 float ratio = Math.Clamp(rawGear.m_FoodItem.m_CaloriesRemaining / rawGear.m_FoodItem.m_CaloriesTotal, 0f, 1f);

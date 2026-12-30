@@ -82,7 +82,7 @@ public sealed partial class Mod
         bedroomOpen=saved.BedroomOpen;bathroomOpen=saved.BathroomOpen;
         doorOpen=saved.DoorOpen;ship!.OpenDoor(doorOpen,instant:true);ladderDown=saved.LadderDown;
         plant.DoorOpenFraction=ship.DoorOpenFraction;
-        nextLadderGroundProbe=retryBoardingAfter=retryDoorAfter=nextTiltBlockNotice=nextDoorBlockNotice=0;ladderLimit=1;
+        nextLadderGroundProbe=retryBoardingAfter=retryDoorAfter=nextTiltBlockNotice=nextDoorBlockNotice=0;boardingBlocked=false;ladderLimit=1;
         bedroomPosition=Mathf.Clamp01(saved.BedroomPosition);bathroomPosition=Mathf.Clamp01(saved.BathroomPosition);
         bedroomDoor=new R4InteriorDoor(ship.Data,"bedroom.door","COL_MOV_BedroomDoor");
         bathroomDoor=new R4InteriorDoor(ship.Data,"bathroom.door","COL_MOV_WashroomDoor");
@@ -158,7 +158,7 @@ public sealed partial class Mod
         if(chartFocused){ReadChartFocus();return;}
         if(Time.frameCount==chartExitFrame)return;
         if(OnLadder){ReadLadder();return;}
-        if(controls.Seated && Input.GetKeyDown(KeyCode.Space)){Stand();return;}
+        if(controls.Seated && Input.GetKeyDown(KeyCode.Space)){CaptureSpaceExit();Stand();return;}
         if(controls.Seated && Input.GetKeyDown(KeyCode.C)){cockpit.Release();instrumentFocus.Leave();orbitClearance.CancelRotation();controls.ToggleView();UpdateCamera();}
         if(!controls.Seated && StandingNativeInteractionActive()){cockpit.Release();return;}
         if(controls.Seated){

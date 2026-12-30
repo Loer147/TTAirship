@@ -13,6 +13,8 @@ public sealed partial class Mod
     static string? outsideClimbBlocker;
     static float boilerGripProgress=1,boilerGripYaw;
     static float retryBoardingAfter;
+    static bool boardingBlocked;
+    static partial void ResetBoardingBlock(){boardingBlocked=false;retryBoardingAfter=0;}
     static Vector3 stoppedBoardingAt;
     static Quaternion stoppedBoardingRotation;
     // Feet follow the centre of the clear side of the R4 rungs. Each route
@@ -85,6 +87,11 @@ public sealed partial class Mod
     }
     static void ToggleBoardingLadder()
     {
+        if(!aboard && ladderDown && ladderPosition<PlatformOut-.001f &&
+            (boardingBlocked || retryBoardingAfter>Time.realtimeSinceStartup) &&
+            doorOpen && ship!=null && ship.DoorOpenFraction>=.85f && ship.PlatformOuterX>-5.35f &&
+            TryBoardBlockedPlatform())
+            return;
         if(ladderDown && LadderOccupied()){Notice(L10n.Pick("先离开梯子和伸缩平台，再收梯。","Step off the ladder and platform before retracting them."));return;}
         SetLadder(!ladderDown);
     }
@@ -94,6 +101,7 @@ public sealed partial class Mod
         ladderDown=down;
         audio?.Action("ladder",down);
         nextLadderGroundProbe=retryBoardingAfter=0;
+        boardingBlocked=false;
     }
     static bool DoorwayOccupied()
     {
@@ -176,9 +184,13 @@ public sealed partial class Mod
             Quaternion.Angle(root.rotation,stoppedBoardingRotation)<.5f)return current;
         float accepted=ship.AdvanceLadder(current,next,ClearBox);
         if(accepted<next){
+            boardingBlocked=true;
             retryBoardingAfter=Time.realtimeSinceStartup+1;
             stoppedBoardingAt=root.position;stoppedBoardingRotation=root.rotation;
-        }else retryBoardingAfter=0;
+        }else{
+            boardingBlocked=false;
+            retryBoardingAfter=0;
+        }
         return accepted;
     }
 
@@ -245,6 +257,81 @@ public sealed partial class Mod
     const float BoilerGripBlendSeconds=.32f;
     static float GripBlend(float t)=>t*t*(3-2*t);
 
+    internal static bool TryResolveBlockedBoardingLocalTarget(
+        Vector3 localFeet, float platformOuterX, bool doorOpen, float doorOpenFraction,
+        Vector3 entryFeet, float airspeed, float verticalSpeed,
+        out Vector3 primaryLocalTarget, out Vector3 fallbackLocalTarget, out bool hasFallback)
+    {
+        primaryLocalTarget = default;
+        fallbackLocalTarget = default;
+        hasFallback = false;
+        if (Mathf.Abs(airspeed) >= 3f || Mathf.Abs(verticalSpeed) >= 1f) return false;
+        if (localFeet.x < -8.8f || localFeet.x > -3.8f || Mathf.Abs(localFeet.z - 14.245f) > 3.2f ||
+            localFeet.y < -2.2f || localFeet.y > 0.7f) return false;
+        bool openDoor = doorOpen && doorOpenFraction >= 0.85f;
+        if (openDoor)
+        {
+            if (platformOuterX <= -5.17f)
+            {
+                float px = Mathf.Clamp(platformOuterX + 0.32f, -5.47f, -4.85f);
+                primaryLocalTarget = new Vector3(px, -0.055f, 14.245f);
+                fallbackLocalTarget = new Vector3(-4.05f, 0.08f, 14.245f);
+                hasFallback = true;
+                return true;
+            }
+            primaryLocalTarget = new Vector3(-4.05f, 0.08f, 14.245f);
+            fallbackLocalTarget = entryFeet;
+            hasFallback = true;
+            return true;
+        }
+        // Closed door pushes outward to X = -4.729 m on opening; require enough deck clearance outside both
+        // the door swing (-4.729 - 0.30 = -5.03 m) and the outer lip (platformOuterX + 0.32 m).
+        if (platformOuterX <= -5.35f)
+        {
+            float px = Mathf.Clamp(platformOuterX + 0.32f, -5.47f, -5.03f);
+            primaryLocalTarget = new Vector3(px, -0.055f, 14.245f);
+            return true;
+        }
+        return false;
+    }
+
+    static bool TryBoardBlockedPlatform()
+    {
+        if (aboard || ship == null || player == null || capsule == null) return false;
+        if (!boardingBlocked && retryBoardingAfter <= Time.realtimeSinceStartup) return false;
+        var entryFeet = AirshipAsset.V(ship.Data.EntryFeet);
+        if (!TryResolveBlockedBoardingLocalTarget(
+                LocalFeet(), ship.PlatformOuterX, doorOpen, ship.DoorOpenFraction,
+                entryFeet, actualAirspeed, actualVertical,
+                out var primaryLocal, out var fallbackLocal, out bool hasFallback))
+            return false;
+
+        var root = ship.Root.transform;
+        const float aboardClearanceRadius = 0.315f; // RoomToStand subtracts 0.015 -> exact 0.30 m aboard capsule radius.
+        var primaryWorld = root.TransformPoint(primaryLocal);
+        Vector3? chosen = RoomToStand(primaryWorld, aboardClearanceRadius, externalOnly: false) ? primaryWorld : null;
+        if (chosen == null && hasFallback)
+        {
+            var fallbackWorld = root.TransformPoint(fallbackLocal);
+            if (RoomToStand(fallbackWorld, aboardClearanceRadius, externalOnly: false)) chosen = fallbackWorld;
+        }
+        if (chosen == null && doorOpen && ship.DoorOpenFraction >= 0.85f &&
+            (!hasFallback || (fallbackLocal - entryFeet).sqrMagnitude > 1e-4f))
+        {
+            var entryWorld = root.TransformPoint(entryFeet);
+            if (RoomToStand(entryWorld, aboardClearanceRadius, externalOnly: false)) chosen = entryWorld;
+        }
+        if (chosen == null) return false;
+
+        Board();
+        MovePlayerFeet(chosen.Value, clearance: 0.02f);
+        cockpit.Release();
+        clickFrame = Time.frameCount;
+        Physics.SyncTransforms();
+        motor?.Stop();
+        return true;
+    }
+
     static void BeginClimb(bool outside)
     {
         if(controls.Seated || OnLadder || ship==null || player==null || capsule==null)return;
@@ -257,8 +344,9 @@ public sealed partial class Mod
         // On a slope the rails can already meet the terrain before rotating
         // upright. The clear climbing side stays outside the platform edge.
         if(outside && (!ladderDown || ladderPosition<PlatformOut-.001f)){
-            Notice(!ladderDown?L10n.Pick("点击外侧梯盖或门口斜坡放下梯子。","Click the outer ladder hatch or the doorway ramp to lower the ladder."):retryBoardingAfter>Time.realtimeSinceStartup
-                ?L10n.Pick("地形挡住了梯架。可从齐平的门槛步入，或换个停靠处。","The ground is blocking the ladder. Walk aboard if the doorway is level with the ground, or land elsewhere.")
+            if(ladderDown && TryBoardBlockedPlatform())return;
+            Notice(!ladderDown?L10n.Pick("点击外侧梯盖或门口斜坡放下梯子。","Click the outer ladder hatch or the doorway ramp to lower the ladder."):(boardingBlocked || retryBoardingAfter>Time.realtimeSinceStartup)
+                ?L10n.Pick("地形挡住了梯架。请先打开外舱门，再点梯盖或梯子进入。","The ground is blocking the ladder. Open the outer door first, then click the hatch or ladder to step aboard.")
                 :L10n.Pick("请等外梯放稳，或从与甲板齐平的入口走入。","Wait for the ladder to settle, or walk aboard if the doorway is level with the ground."));return;
         }
         // The remaining route segments lead off the ladder onto the platform or boiler.
@@ -301,6 +389,7 @@ public sealed partial class Mod
     static void ReadLadder()
     {
         if(Input.GetKeyDown(KeyCode.Space)){
+            CaptureSpaceExit();
             if(climbing==Ladder.Outside)LetGoOutside();
             else LetGoBoiler();
             return;

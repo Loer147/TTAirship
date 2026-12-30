@@ -195,26 +195,33 @@ internal sealed partial class BoilerStation : IDisposable
         : fire!=null && fire.GetFireState()==FireState.FullBurn
         ? Math.Max(0,fire.GetRemainingLifeTimeSeconds())/60d : 0d);
     internal float RemainingBurnMinutes => plant.FireDamped || FuelBanked ? 0f : (float)(RawFuelMinutes/plant.DraftFuelMultiplier);
-    internal string HoverWater=>SnowGrounded()
-        ? L10n.Pick("锅炉水箱 · 收集积雪","Boiler supply tank · Collect snow")
-        : L10n.Pick("锅炉水箱 · 未落稳，倒入随身储水","Boiler supply tank · Not landed — pour carried water");
+    internal string HoverWater
+    {
+        get {
+            string text=SnowGrounded()
+                ? L10n.Pick("锅炉水箱 · 收集积雪","Boiler supply tank · Collect snow")
+                : L10n.Pick("锅炉水箱 · 未落稳，倒入随身储水","Boiler supply tank · Not landed — pour carried water");
+            return plant.FillLid>0f ? text+L10n.Pick("　右键合盖"," · RMB to close") : text;
+        }
+    }
     internal string HoverFire
     {
         get {
+            string closeHint=plant.FireboxAngle>0f ? L10n.Pick("　右键关门"," · RMB to close") : "";
             string temperature=$"{L10n.Pick("炉温","Firebox temperature")} {plant.Temperature:0} °C";
             if((FuelBanked || plant.FireDamped) && RawFuelMinutes>0){
                 long stock=(long)Math.Ceiling(RawFuelMinutes);
                 string status=plant.Temperature>=RelightTemperature?L10n.Pick("余火可复燃","embers can be rekindled"):L10n.Pick("需重新点火","needs relighting");
-                return AirshipOptions.English
+                return (AirshipOptions.English
                     ? $"Firebox · {status} · {temperature} · Banked fuel: {stock/60} h {stock%60:00} min at the base burn rate"
-                    : $"炉膛 · {status}　{temperature}　存料 {stock/60}小时{stock%60:00}分（基础耗速）";
+                    : $"炉膛 · {status}　{temperature}　存料 {stock/60}小时{stock%60:00}分（基础耗速）")+closeHint;
             }
-            if(fire!=null && fire.IsEmbers())return L10n.Pick("炉膛 · 余烬　","Firebox · Embers · ")+temperature;
-            if(!Burning)return L10n.Pick("炉膛 · 未点火　","Firebox · Unlit · ")+temperature;
+            if(fire!=null && fire.IsEmbers())return L10n.Pick("炉膛 · 余烬　","Firebox · Embers · ")+temperature+closeHint;
+            if(!Burning)return L10n.Pick("炉膛 · 未点火　","Firebox · Unlit · ")+temperature+closeHint;
             int minutes=Mathf.CeilToInt(RemainingBurnMinutes);
-            return AirshipOptions.English
+            return (AirshipOptions.English
                 ? $"Firebox · {temperature} · Burn time left: {minutes/60} h {minutes%60:00} min"
-                : $"炉膛　{temperature}　剩余燃烧 {minutes/60}小时{minutes%60:00}分";
+                : $"炉膛　{temperature}　剩余燃烧 {minutes/60}小时{minutes%60:00}分")+closeHint;
         }
     }
     static void Notice(string message)=>HUDMessage.AddMessage(message);

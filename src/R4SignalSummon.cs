@@ -387,6 +387,9 @@ public sealed partial class Mod
         else
             state.Plant.StopForSignalLanding();
         ship=plan.Hull;voyage.Park(scene,state);state.SuppressedAirways=null;
+        var landingCenter=new System.Numerics.Vector3(plan.Landing.x,plan.Landing.y,plan.Landing.z);
+        foreach(var gate in R4AirRoutes.AllFrom(scene))
+            if(R4AirRoutes.Contains(gate,landingCenter))voyage.SuppressAirway(gate.Id);
         voyage.SignalIssued=voyage.SignalUsed=true;signalDescent=plan;signalElapsed=0;
         controls.Stop();cockpit.Release();ship.Fixtures.ReleaseWindowGlow();chimneySteam?.Clear();audio?.SetPaused(true);
         ladderDown=state.LadderDown;ladderPosition=0;actualAirspeed=actualVertical=actualTurn=0;
@@ -431,7 +434,7 @@ public sealed partial class Mod
         // The slot stores the landing point throughout the animation, including if the player leaves the map.
         if(descent.Initialize)StartSystems(descent.State);
         else{
-            ResetInstruments();ResetFlightImpact();nextLadderGroundProbe=retryBoardingAfter=0;
+            ResetInstruments();ResetFlightImpact();nextLadderGroundProbe=retryBoardingAfter=0;boardingBlocked=false;
             ApplyRig(0);Physics.SyncTransforms();descent.Hull.Sound.Start(descent.Hull,plant);
         }
         signalDescent=null;

@@ -6,7 +6,7 @@ using System.Reflection;
 using UnityEngine;
 using static TTAirship.AirshipAsset;
 
-[assembly:MelonInfo(typeof(TTAirship.Mod),"TTAirship","1.1.18","Local integration")]
+[assembly:MelonInfo(typeof(TTAirship.Mod),"TTAirship","1.1.19","Local integration")]
 [assembly:MelonGame("Hinterland","TheLongDark")]
 [assembly:MelonPriority(200)]
 namespace TTAirship;
@@ -80,7 +80,8 @@ public sealed partial class Mod:MelonMod
     static Quaternion oldCameraRotation;
     static float lookYaw,lookPitch;
     static float orbitYaw,orbitPitch,orbitZoom;
-    static int tickFrame=-1,clickFrame=-1;
+    static int tickFrame=-1,clickFrame=-1,spaceExitFrame=-1;
+    static bool spaceExitHeld;
     static MethodInfo? siInterior;
     static FieldInfo? modMenuOpen;
     static GUIStyle? hudStyle;
@@ -166,9 +167,14 @@ public sealed partial class Mod:MelonMod
                     try{PatchOn(h,typeof(InputManager),n,null,nameof(FilterAltFireAction));patched++;}
                     catch(Exception ex){MelonLogger.Warning($"[TTAirship] 输入过滤项 InputManager.{n} 已跳过：{ex.Message}");}
                 }
-                foreach(var n in new[]{"GetCrouchPressed","GetReloadPressed","GetRadialButton","GetRadialButtonHeldDown","GetAutoWalkDown","GetEquipPressed","GetHolsterPressed","GetStartFirePressed","GetOpenActionsPanelPressed","GetOpenActionsPanelHeldDown"})
+                foreach(var n in new[]{"GetCrouchPressed","GetReloadPressed","GetAutoWalkDown","GetEquipPressed","GetHolsterPressed","GetStartFirePressed"})
                 {
                     try{PatchOn(h,typeof(InputManager),n,null,nameof(FilterExclusiveModeAction));patched++;}
+                    catch(Exception ex){MelonLogger.Warning($"[TTAirship] 输入过滤项 InputManager.{n} 已跳过：{ex.Message}");}
+                }
+                foreach(var n in new[]{"GetRadialButton","GetRadialButtonHeldDown","GetOpenActionsPanelPressed","GetOpenActionsPanelHeldDown"})
+                {
+                    try{PatchOn(h,typeof(InputManager),n,null,nameof(FilterRadialAction));patched++;}
                     catch(Exception ex){MelonLogger.Warning($"[TTAirship] 输入过滤项 InputManager.{n} 已跳过：{ex.Message}");}
                 }
                 if(patched==0)throw new MissingMethodException(typeof(InputManager).FullName,"InputManager action hooks");
@@ -194,8 +200,8 @@ public sealed partial class Mod:MelonMod
 
             ready=true;
             LoggerInstance.Msg(degradedSubsystems.Count==0
-                ? "Ready. Survival airship signal flare enabled (1.1.18)."
-                : $"Ready with {degradedSubsystems.Count} paused peripheral subsystem(s) (1.1.18).");
+                ? "Ready. Survival airship signal flare enabled (1.1.19)."
+                : $"Ready with {degradedSubsystems.Count} paused peripheral subsystem(s) (1.1.19).");
         } catch(Exception ex){EnterVaultReadOnlyMode(ex);}
     }
     void Patch(Type type,string method,string? prefix,string? postfix)=>PatchCore(type,method,prefix,postfix);
@@ -573,10 +579,23 @@ public sealed partial class Mod:MelonMod
         if(LiveHull() && (controls.Seated || OnLadder || chartFocused || Time.frameCount==chartExitFrame || boiler?.Busy==true))
             blocked=true;
     }
+    static partial void ResetSpaceExit(){spaceExitHeld=false;spaceExitFrame=-1;}
+    static void CaptureSpaceExit(){spaceExitHeld=true;spaceExitFrame=Time.frameCount;}
+    static bool RefreshSpaceExitCapture()
+    {
+        if(spaceExitHeld && Time.frameCount!=spaceExitFrame && !Input.GetKey(KeyCode.Space))
+            spaceExitHeld=false;
+        return spaceExitHeld;
+    }
     static void FilterExclusiveModeAction(ref bool __result)
     {
         if(!LiveHull()||NativeForcedInterruptActive()||Paused()||boiler?.Busy==true)return;
         if(ChartOwnsClick()||OnLadder||controls.Seated)__result=false;
+    }
+    static void FilterRadialAction(ref bool __result)
+    {
+        if(!LiveHull()||NativeForcedInterruptActive()||Paused()||boiler?.Busy==true)return;
+        if(ChartOwnsClick()||OnLadder||controls.Seated||RefreshSpaceExitCapture())__result=false;
     }
     static bool IsPlayer(Collider c)=>player!=null&&(c.transform==player||c.transform.IsChildOf(player));
     static partial void CheckHullColliderBlocksWallMount(AirshipAsset owner,Collider c,ref bool blocked)
