@@ -38,6 +38,13 @@ public sealed partial class Mod
         Hook(typeof(GearItem),"Drop",null,nameof(CargoGearDropped),typeof(int),typeof(bool),typeof(bool),typeof(bool));
         Hook(typeof(PlayerManager),"Drop",null,nameof(CargoHandDropped),typeof(GameObject),typeof(bool));
         Hook(typeof(PlayerManager),"DropRigidBody",null,nameof(CargoHandDropped),typeof(GameObject),typeof(bool));
+        var releaseThrown=AccessTools.Method(typeof(PlayerManager),"ReleaseThrownObject",Type.EmptyTypes)
+            ??throw new MissingMethodException(typeof(PlayerManager).FullName,"ReleaseThrownObject");
+        h.Patch(releaseThrown,prefix:new HarmonyMethod(typeof(Mod),nameof(CargoBeforeThrow)),
+            postfix:new HarmonyMethod(typeof(Mod),nameof(CargoAfterThrow)){priority=HarmonyLib.Priority.Last},
+            finalizer:new HarmonyMethod(typeof(Mod),nameof(CargoEndThrow)));
+        Hook(typeof(PlayerManager),"ReleaseFromHands",null,nameof(CargoAfterReleaseFromHands),typeof(GameObject));
+        Hook(typeof(PlayerManager),"FinishInstantiateItemAtLocation",null,nameof(CargoAfterInstantiateAtLocation),typeof(GearItem),typeof(int),typeof(Vector3),typeof(bool));
         Hook(typeof(Inventory),"SpawnNewDroppedDecorationStorage",null,nameof(CargoDecorationBoxDropped),typeof(Transform),typeof(string).MakeByRefType());
         Hook(typeof(Inventory),"AddGear",nameof(CargoBeforeTransfer),nameof(CargoGearInInventory),typeof(GearItem),typeof(bool));
         Hook(typeof(Inventory),"AddDecoration",nameof(CargoBeforeTransfer),nameof(CargoDecorInInventory),typeof(DecorationItem),typeof(PlayerManager.InventoryInstantiateFlags));
@@ -144,6 +151,11 @@ public sealed partial class Mod
             CargoPlacementStarted(root);
         }
         StartOptionalFurnitureRiders(__instance.m_ObjectToPlace);
+        if((__instance.m_PlaceFlags&PlaceMeshFlags.DestroyOnCancel)==0 && PlacementShip is {} owner &&
+           __instance.m_ObjectToPlace is {} primaryRoot && primaryRoot!=null &&
+           FindPlacementAnchor(owner,primaryRoot,null,__instance.m_ObjectToPlaceDecorationItem!=null) is {} seeded &&
+           ClassifyCargoSurface(primaryRoot.transform,seeded.Surface,0) is {Aboard:true})
+            placementAnchor=seeded;
     }
 
     sealed record CargoMeshExit(GameObject[] Roots,bool Placed,bool DestroyOnCancel,GearPlacePoint? TargetPlacePoint,GearItem? TargetGear,CookingPotItem? DummyPot,GearItem? DummyFood);
@@ -320,16 +332,55 @@ public sealed partial class Mod
 
     static void CargoInspectStarted(PlayerManager __instance,GearItem __0)
     {
-        if(ship==null || __0==null || !__instance.m_InspectModeActive || __instance.GearItemBeingInspected()!=__0)return;
-        if(FindOccupyingDeckSlotOwner(__0.gameObject,out var origSlot)!=null && origSlot!=null)
-            inspectOriginSlot=(__0.gameObject,origSlot,Quaternion.Inverse(origSlot.transform.rotation)*__0.transform.rotation);
-        CargoPlacementStarted(__0.gameObject);
+        if(ship==null || !__instance.m_InspectModeActive)return;
+        var inspected=__instance.GearItemBeingInspected();
+        if(inspected==null)return;
+        if(inspected.GetComponent<Rigidbody>() is {} rb && rb!=null && rb.isKinematic && rb.interpolation!=RigidbodyInterpolation.None)
+            rb.interpolation=RigidbodyInterpolation.None;
+        inspectOriginSlot=null;
+        if(FindOccupyingDeckSlotOwner(inspected.gameObject,out var origSlot)!=null && origSlot!=null){
+            var restoreRot=__instance.m_RestoreWorldRotation;
+            var origRot=Quaternion.Dot(restoreRot,restoreRot)>1e-6f ? restoreRot : inspected.transform.rotation;
+            inspectOriginSlot=(inspected.gameObject,origSlot,Quaternion.Inverse(origSlot.transform.rotation)*origRot);
+        }
+        CargoPlacementStarted(inspected.gameObject);
     }
 
     static void CargoBeforeInspectExit(PlayerManager __instance,out GameObject? __state)
     {
         var gear=ship!=null && __instance.m_InspectModeActive?__instance.GearItemBeingInspected():null;
         __state=gear!=null?gear.gameObject:null;
+        if(gear==null || CargoIsStored(gear.gameObject) || __instance.m_CachedParent!=null)return;
+        if(inspectOriginSlot is {} orig && orig.Root==gear.gameObject && orig.Slot!=null &&
+           orig.Slot.gameObject.activeInHierarchy && DeckOwner(orig.Slot.transform)!=null){
+            if(orig.Slot.GetPlacedGear() is {} hostGear && hostGear!=null &&
+               hostGear.m_CookingPotItem is {} hostPot && hostPot!=null &&
+               hostPot.m_GearItemBeingCooked is {} hostFood && hostFood!=null &&
+               hostFood.gameObject==gear.gameObject){
+                __instance.m_RestoreWorldPosition=hostGear.transform.position;
+                __instance.m_RestoreWorldRotation=hostGear.transform.rotation;
+            }else if(orig.Slot.GetPlacedGear() is not {} inspPlaced || inspPlaced==null || inspPlaced.gameObject==gear.gameObject){
+                __instance.m_RestoreWorldPosition=orig.Slot.transform.position;
+                __instance.m_RestoreWorldRotation=orig.Slot.transform.rotation*orig.RelativeRotation;
+            }
+            return;
+        }
+        if(warmingDummyPots.Count>0){
+            foreach(var entry in warmingDummyPots.Values){
+                if(IsWarmingEntryValid(entry) && entry.Food.gameObject==gear.gameObject){
+                    __instance.m_RestoreWorldPosition=entry.Dummy.transform.position;
+                    __instance.m_RestoreWorldRotation=entry.Dummy.transform.rotation;
+                    return;
+                }
+            }
+        }
+        if(ship is {Root:{} hullRoot} && hullRoot!=null &&
+           deckItems.TryGetValue(gear.gameObject.GetInstanceID(),out var heldItem) &&
+           heldItem.Held && heldItem.Root==gear.gameObject){
+            var hull=hullRoot.transform;
+            __instance.m_RestoreWorldPosition=hull.TransformPoint(heldItem.LocalPosition);
+            __instance.m_RestoreWorldRotation=hull.rotation*heldItem.LocalRotation;
+        }
     }
 
     static void CargoAfterInspectExit(PlayerManager __instance,GameObject? __state)
@@ -511,15 +562,61 @@ public sealed partial class Mod
     {
         if(__0!=null)ReleaseConfirmedShoreClaim(__0);
         if(ship!=null && __0!=null && __0.GetComponent<GearItem>()!=null){
-            int frame=Time.frameCount;
-            if(frame!=lastDropWatchFrame){lastDropWatchFrame=frame;droppedWatchIds.Clear();}
-            if(droppedWatchIds.Add(__0.GetInstanceID()))
-                MelonCoroutines.Start(CargoAfterDropFrame(__0,ship));
+            if(!CargoInPlayerUse(__0) && !CargoIsStored(__0)){
+                CargoWorldPlacement(__0);
+                return;
+            }
+            if(CargoInPlayerUse(__0)){
+                int frame=Time.frameCount;
+                if(frame!=lastDropWatchFrame){lastDropWatchFrame=frame;droppedWatchIds.Clear();}
+                if(droppedWatchIds.Add(__0.GetInstanceID()))
+                    MelonCoroutines.Start(CargoAfterDropFrame(__0,ship));
+            }
         }
     }
 
-    // The native lit-item drop clears the hand only after DropRigidBody returns;
-    // non-foot drops can likewise be positioned or consumed by their caller.
+    static int releaseThrowDepth;
+    static GameObject? releasedThrownItem;
+    static void CargoBeforeThrow(PlayerManager __instance,out GameObject? __state)
+    {
+        releaseThrowDepth++;
+        releasedThrownItem=null;
+        var thrown=ship!=null ? __instance.m_ThrownItem : null;
+        __state=thrown!=null ? thrown.gameObject : null;
+    }
+
+    static void CargoAfterReleaseFromHands(GameObject? __result)
+    {
+        if(releaseThrowDepth>0 && __result!=null)releasedThrownItem=__result;
+    }
+
+    static void CargoAfterThrow(GameObject? __state)
+    {
+        var thrown=releasedThrownItem ?? __state;
+        releasedThrownItem=null;
+        if(thrown==null)return;
+        ReleaseConfirmedShoreClaim(thrown);
+        if(ship==null || CargoIsStored(thrown) || CargoInPlayerUse(thrown))return;
+        CargoWorldPlacement(thrown);
+    }
+
+    static void CargoEndThrow()
+    {
+        if(releaseThrowDepth>0)releaseThrowDepth--;
+        if(releaseThrowDepth==0)releasedThrownItem=null;
+    }
+
+    static void CargoAfterInstantiateAtLocation(GearItem? __0)
+    {
+        if(ship==null || placePointDropDepth>0 || __0==null)return;
+        if(__0.m_AmmoCasingItem==null && __0.m_AmmoItem==null && __0.m_FlareGunRoundItem==null)return;
+        if(__0.m_DisableSerialization || CargoIsStored(__0.gameObject) || CargoInPlayerUse(__0.gameObject) || !NearCargoDeck(__0.gameObject))return;
+        ReleaseConfirmedShoreClaim(__0.gameObject);
+        CargoWorldPlacement(__0.gameObject);
+    }
+
+    // Fallback when a caller drops an item before releasing hands, or for
+    // non-foot drops whose caller repositions or consumes the item afterwards.
     static System.Collections.IEnumerator CargoAfterDropFrame(GameObject item,AirshipAsset owner)
     {
         yield return null;

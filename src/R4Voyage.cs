@@ -365,8 +365,8 @@ public sealed partial class Mod
             try{slot=R4NativeTravel.CheckDeparture(endpoint);}
             catch(InvalidOperationException ex){DeferGate(endpoint,ex.Message,retry:false);return;}
             var pm=GameManager.GetPlayerManagerComponent();
-            if(pm!=null && (pm.m_ObjectToPlace!=null || pm.m_InspectModeActive)){
-                DeferGate(endpoint,L10n.Pick("请先完成或取消手头物品的摆放或检视。","Finish or cancel placing/inspecting the current item first."));
+            if(pm!=null && (pm.m_ObjectToPlace!=null || pm.m_InspectModeActive || pm.IsInDecalPlacementMode())){
+                DeferGate(endpoint,L10n.Pick("请先完成或取消手头物品的摆放、喷漆或检视。","Finish or cancel placing, spray-painting, or inspecting the current item first."));
                 return;
             }
             if(R4TraderMoving.BlocksRegionCrossing(out string traderWait)){

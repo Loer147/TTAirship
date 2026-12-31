@@ -143,6 +143,11 @@ internal sealed partial class R4CargoPayload
             if(row.Key.Kind=="gear")bin.AddGear(child!.GetComponent<GearItem>());
             else{
                 var decoration=child!.GetComponent<DecorationItem>()??throw new InvalidDataException("柜内装饰缺少交互组件 "+row.Key.Name);
+                if(row.Key.InteriorId>0 && !decoration.m_AllowInInventory){
+                    decoration.m_AllowInInventory=true;
+                    if(string.IsNullOrEmpty(decoration.m_IconReference?.AssetGUID))
+                        decoration.m_IconReference=new("6b2377a17bd75f04da5ad3fcfef48d35");
+                }
                 bin.AddDecorationItem(decoration);
             }
             child.SetActive(false);

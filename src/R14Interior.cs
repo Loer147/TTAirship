@@ -13,7 +13,8 @@ internal static class R14Interior
     internal sealed record Piece(string Name,bool Door,bool Solid,string[] Parts);
     internal sealed record Compartment(float[] Pivot,string[] Parts);
     internal sealed record Item(int Id,string Name,string Source,string Address,string Donor,bool Native,bool Wall,
-        float[] Position,float Yaw,float[] Size,string[] Parts,string[] Extra,Compartment[]? Compartments=null)
+        float[] Position,float Yaw,float[] Size,string[] Parts,string[] Extra,Compartment[]? Compartments=null,
+        bool KeepNativeScale=false)
     {
         internal string DisplayLabel()
         {

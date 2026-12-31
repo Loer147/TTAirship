@@ -140,6 +140,7 @@ public sealed partial class Mod
         chimneySteam?.Clear();chimneySteam=null;
         nextWindSample=0;sampledWind=Vector3.zero;
         boiler?.Dispose();boiler=null;
+        ship?.Fixtures.ClearIllumination();
         audio=null;
     }
     static void Aim()
@@ -298,6 +299,10 @@ public sealed partial class Mod
             }
         }
         ApplyRig(dt);
+        ship.Fixtures.UpdateIllumination(ship.Root!=null?ship.Root.transform:null,
+            player!=null?(Vector3?)player.position:null,
+            aboard && climbing!=Ladder.Outside,
+            bedroomPosition>.1f,bathroomPosition>.1f,ship.Furnished);
         if(audio is {Active:true} && soundInputs.Ready)try{
             audio.Tick(plant,controls.Seated&&controls.ThirdPerson,
                 R4WorldSimulation.ShouldSuspendAirshipAudio(in sim),

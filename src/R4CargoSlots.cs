@@ -246,7 +246,7 @@ public sealed partial class Mod
 
     static void DropStandaloneDeckTracking(GameObject root)
     {
-        if(root.GetComponent<Rigidbody>() is {} rb && rb!=null && !rb.isKinematic)rb.isKinematic=true;
+        FreezeCargoRigidbody(root,root.GetComponent<Rigidbody>());
         int id=root.GetInstanceID();
         settlingCargo.Remove(id);
         looseProps.Remove(id);
@@ -494,7 +494,7 @@ public sealed partial class Mod
             return false;
         }
         if(prevFoodItem?.Pose.Key.InteriorId>0)foodKey.InteriorId=prevFoodItem.Pose.Key.InteriorId;
-        if(dummy.GetComponent<Rigidbody>() is {} rb && rb!=null && !rb.isKinematic)rb.isKinematic=true;
+        FreezeCargoRigidbody(dummy.gameObject,dummy.GetComponent<Rigidbody>());
         var hull=ship.Root.transform;
         var dt=dummy.transform;
         var localPos=hull.InverseTransformPoint(dt.position);

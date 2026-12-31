@@ -643,7 +643,7 @@ internal sealed class R4PendingFuel
 internal static class R4CabinHeat
 {
     internal const float PassiveGain = 10f;
-    internal const float HeatedRoom = 18f;
+    internal const float HeatedRoom = 26f;
 
     // A radiator on the running engine's steam circuit. The pressure reserve
     // can heat the room after the fire goes out; rotation from coasting alone can't.

@@ -437,6 +437,7 @@ public sealed partial class Mod
             ResetInstruments();ResetFlightImpact();nextLadderGroundProbe=retryBoardingAfter=0;boardingBlocked=false;
             ApplyRig(0);Physics.SyncTransforms();descent.Hull.Sound.Start(descent.Hull,plant);
         }
+        R4AboardFireAndParticles.SyncAuroraPositionsNow();
         signalDescent=null;
         Notice(L10n.Pick("飞艇已落稳，可以登艇。","Your airship has landed. You can board now."));return true;
     }

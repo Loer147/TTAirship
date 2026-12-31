@@ -76,16 +76,82 @@ internal static partial class R14Furnishing
     }
     const string MetalBench="INTERACTIVE_WorkBench";
     const string OldBench="工作区 · 宽型工作台";
+    sealed record PreviewRevert(string Guid,Vector3 FactoryBottom,Vector3 UnscaledBottomOffset,float YawDeltaDeg);
+    static readonly Dictionary<int,PreviewRevert> PreviewReverted=new()
+    {
+        [7]=new("caf6add675bb2a749a689f3b03405a8d",new(3.8200f,1.1164f,2.9700f),new(0f,-.04952f,0f),0f),
+        [9]=new("7e46a980a0dce3b468454869e73f55c2",new(4.1118f,2.2200f,2.7050f),new(0f,-.16394f,0f),0f),
+        [11]=new("caf6add675bb2a749a689f3b03405a8d",new(4.0800f,2.5387f,2.3600f),new(0f,-.04952f,0f),0f),
+        [28]=new("aedff28180a79c74382b8d2c459a003d",new(-4.1049f,2.2200f,4.0300f),new(0f,-.16394f,0f),0f),
+        [35]=new("caf6add675bb2a749a689f3b03405a8d",new(3.0800f,.8893f,-.6600f),new(0f,-.04952f,0f),0f),
+        [36]=new("bbe5d931602de69448fe795d47fdc792",new(2.8300f,.8891f,-.6800f),new(0f,-.01020f,0f),0f),
+        [38]=new("bbe5d931602de69448fe795d47fdc792",new(3.2000f,.8876f,-1.3300f),new(0f,-.01020f,0f),0f),
+        [46]=new("bbe5d931602de69448fe795d47fdc792",new(-1.6400f,.5697f,-.6800f),new(0f,-.01020f,0f),0f),
+        [94]=new("bbe5d931602de69448fe795d47fdc792",new(-.2600f,2.1817f,-9.2500f),new(0f,-.01020f,0f),0f),
+        [99]=new("354ebe9b5b8bb2249a40ab85277d4469",new(1.9400f,1.2400f,-12.4400f),new(-.02515f,.01474f,0f),180f),
+        [101]=new("92efcb22cc638a74d983c6b3cf9d7a13",new(1.8900f,2.1828f,-9.1100f),new(0f,-.00014f,0f),0f),
+        [105]=new("c66fb7d1171cbf543bcf5589f7a298a0",new(.8000f,1.2420f,-10.1800f),Vector3.zero,-90f),
+        [106]=new("44d808e580ad1cd4aa7a4be129345424",new(2.7200f,1.2420f,-11.3800f),Vector3.zero,-90f),
+        [119]=new("31712d3d8299ac647af1eaed3e3127d8",new(-.2400f,2.7650f,-12.4862f),new(0f,-.16519f,0f),0f),
+        [136]=new("d0d128b7687337b44b894d6ea37fcae5",new(-4.2534f,2.1450f,-11.4200f),new(0f,-.38176f,.00441f),0f),
+        [146]=new("aedff28180a79c74382b8d2c459a003d",new(-4.1049f,2.2700f,9.8300f),new(0f,-.16394f,0f),0f),
+        [147]=new("aedff28180a79c74382b8d2c459a003d",new(4.1049f,2.2700f,10.9500f),new(0f,-.16394f,0f),0f),
+    };
+    internal static bool IsLegacyPreviewItem(R4CargoKey key,R4CargoPayload? payload)
+        => key.Kind=="placeable" && PreviewReverted.TryGetValue(key.InteriorId,out var rev)
+           && R14Interior.HasLayout(key.InteriorId)
+           && !R14Interior.Get(key.InteriorId).Native
+           && string.Equals(R4CargoPayload.EffectivePlaceableAddress(payload),rev.Guid,StringComparison.OrdinalIgnoreCase);
+
+    internal static bool IsUntouchedLegacyPreviewItem(R4CargoPose pose)
+    {
+        if(!pose.OriginalMount || pose.Payload is not {} payload || !IsLegacyPreviewItem(pose.Key,payload))return false;
+        var rev=PreviewReverted[pose.Key.InteriorId];
+        var position=V(pose.Position);
+        var rotation=new Quaternion(pose.Rotation[0],pose.Rotation[1],pose.Rotation[2],pose.Rotation[3]);
+        var curScale=payload.Scale is {Length:3} ? V(payload.Scale) : Vector3.one;
+        var bottom=position+rotation*Vector3.Scale(curScale,rev.UnscaledBottomOffset);
+        return Vector3.Distance(bottom,rev.FactoryBottom)<.25f;
+    }
+
+    internal static bool IsLegacyCustomCatalog(R4CargoKey key,R4CargoPayload? payload)
+        => key.Kind=="placeable" && key.InteriorId>0
+           && R14VanillaMigration.TryGet(key.InteriorId,out _)
+           && R14Interior.HasLayout(key.InteriorId)
+           && R14Interior.Get(key.InteriorId).Native
+           && !UsesCatalogPlaceable(key.InteriorId)
+           && string.Equals(R4CargoPayload.EffectivePlaceableAddress(payload),
+               R14Catalog.Address(key.InteriorId),StringComparison.OrdinalIgnoreCase);
+
+    internal static bool IsUntouchedLegacyCustomCatalog(R4CargoPose pose,R14VanillaMigration.Entry mig)
+    {
+        if(!pose.OriginalMount || pose.Payload is not {} payload || !IsLegacyCustomCatalog(pose.Key,payload))return false;
+        var position=V(pose.Position);
+        var rotation=new Quaternion(pose.Rotation[0],pose.Rotation[1],pose.Rotation[2],pose.Rotation[3]);
+        var oldScale=payload.Scale is {Length:3} ? V(payload.Scale) : Vector3.one;
+        var oldBottom=position+rotation*Vector3.Scale(oldScale,mig.OldFootOffset);
+        return Vector3.Distance(oldBottom,mig.OldPos)<.045f &&
+               Quaternion.Angle(rotation,Quaternion.Euler(0f,mig.OldYaw,0f))<3f;
+    }
+
     internal static bool LegacyFurniture(R4CargoKey key,R4CargoPayload payload)=>key.Kind=="placeable" &&
         (LegacyTelevision(key) || LegacyCrewCase(key) || key.InteriorId==156 && key.Name=="CONTAINER_LockBoxB" || key.InteriorId==19 &&
         (key.Name==OldBench || key.Name==MetalBench && payload.Scale.Length==3 &&
          Math.Abs(payload.Scale[0]/payload.Scale[1]-.60827f/.9f)<.01f &&
-         Math.Abs(payload.Scale[2]/payload.Scale[1]-1.34506f/.9f)<.01f));
+         Math.Abs(payload.Scale[2]/payload.Scale[1]-1.34506f/.9f)<.01f) ||
+         IsLegacyCustomCatalog(key,payload) || IsLegacyPreviewItem(key,payload));
 
     internal static float EffectiveFactoryYaw(R14Interior.Item item)=>item.Id==92?item.Yaw+180f:item.Yaw;
     internal static bool EffectiveWallFlag(R14Interior.Item item)=>item.Wall || item.Id==92;
 
-    static bool TryGetNativeFactoryOffset(R14Interior.Item item,Vector3? savedScale,out Vector3 offset)
+    internal static string TryGetPrefabName(string guid)
+    {
+        if(string.IsNullOrEmpty(guid))return "";
+        try{return Prefab(guid).name;}
+        catch{return "";}
+    }
+
+    internal static bool TryGetNativeFactoryOffset(R14Interior.Item item,Vector3? savedScale,out Vector3 offset)
     {
         offset=Vector3.zero;
         if(!item.Native || string.IsNullOrEmpty(item.Address))return false;
@@ -95,7 +161,7 @@ internal static partial class R14Furnishing
                 ?prefab.transform.Find("OBJ_Television_LOD0").GetComponent<MeshFilter>().sharedMesh.bounds
                 :ModelBounds(prefab);
             var size=V(item.Size);
-            var scale=savedScale??(item.Id is 19 or 50
+            var scale=savedScale??(item.KeepNativeScale || item.Id is 19 or 50
                 ?prefab.transform.localScale
                 :new Vector3(size.x/Math.Max(.001f,b.size.x),size.y/Math.Max(.001f,b.size.y),size.z/Math.Max(.001f,b.size.z)));
             offset=Vector3.Scale(new Vector3(b.center.x,b.min.y,b.center.z),scale);
@@ -134,7 +200,7 @@ internal static partial class R14Furnishing
             // The stock iron top sits 1.56 mm below the previous wooden top.
             pose.Position[1]-=.00156f;
             support.Name=MetalBench;
-            return;
+            position=V(pose.Position);
         }
         if(key.InteriorId==25 && pose.OriginalMount){
             if(Vector3.Distance(position,new Vector3(-3.3208f,0,3.6803f))<.005f &&
@@ -155,6 +221,67 @@ internal static partial class R14Furnishing
             return;
         }
         if(!LegacyFurniture(key,payload))return;
+        if(IsLegacyPreviewItem(key,payload)){
+            var rev=PreviewReverted[key.InteriorId];
+            payload.Parts.RemoveAll(p=>p.Kind=="breakdown");
+            var catalogAddr=R14Catalog.Address(key.InteriorId);
+            var revLayout=R14Interior.Get(key.InteriorId);
+            var revBody=string.IsNullOrEmpty(payload.Body) ? null : Utils.DeserializeObject<PlaceableSaveData>(payload.Body);
+            if(revBody!=null){
+                revBody.m_Name=revLayout.Name;
+                revBody.m_Addressable=new(catalogAddr);
+                revBody.m_Scale=Vector3.one;
+                payload.Body=Utils.SerializeObject(revBody);
+            }
+            var curScale=payload.Scale is {Length:3} ? V(payload.Scale) : Vector3.one;
+            var bottom=position+rotation*Vector3.Scale(curScale,rev.UnscaledBottomOffset);
+            bool untouched=pose.OriginalMount && Vector3.Distance(bottom,rev.FactoryBottom)<.25f;
+            key.Name=revLayout.Name;
+            payload.Address=catalogAddr;
+            payload.Scale=new[]{1f,1f,1f};
+            if(untouched){
+                var rp=revLayout.Position;
+                var rr=Quaternion.Euler(0f,EffectiveFactoryYaw(revLayout),0f);
+                pose.Position=new[]{rp[0],rp[1],rp[2]};
+                pose.Rotation=new[]{rr.x,rr.y,rr.z,rr.w};
+            }else{
+                var nr=rotation*Quaternion.Euler(0f,-rev.YawDeltaDeg,0f);
+                pose.Position=new[]{bottom.x,bottom.y,bottom.z};
+                pose.Rotation=new[]{nr.x,nr.y,nr.z,nr.w};
+            }
+            return;
+        }
+        if(IsLegacyCustomCatalog(key,payload) && R14VanillaMigration.TryGet(key.InteriorId,out var mig) && mig!=null){
+            var migLayout=R14Interior.Get(key.InteriorId);
+            var prefab=Prefab(migLayout.Address);
+            var newName=prefab.name;
+            var newScale=prefab.transform.localScale;
+            var newOffset=TryGetNativeFactoryOffset(migLayout,newScale,out var off) ? off : Vector3.zero;
+            var curScale=payload.Scale is {Length:3} ? V(payload.Scale) : Vector3.one;
+            var oldBottom=position+rotation*Vector3.Scale(curScale,mig.OldFootOffset);
+            Quaternion newRot;
+            Vector3 newPos;
+            if(IsUntouchedLegacyCustomCatalog(pose,mig)){
+                newRot=Quaternion.Euler(0f,EffectiveFactoryYaw(migLayout),0f);
+                newPos=V(migLayout.Position)-newRot*newOffset;
+            }else{
+                newRot=rotation*Quaternion.Euler(0f,mig.YawDeltaDeg,0f);
+                newPos=oldBottom-newRot*newOffset;
+            }
+            var migBody=string.IsNullOrEmpty(payload.Body) ? null : Utils.DeserializeObject<PlaceableSaveData>(payload.Body);
+            if(migBody!=null){
+                migBody.m_Name=newName;
+                migBody.m_Addressable=new(migLayout.Address);
+                migBody.m_Scale=newScale;
+                payload.Body=Utils.SerializeObject(migBody);
+            }
+            key.Name=newName;
+            payload.Address=migLayout.Address;
+            payload.Scale=new[]{newScale.x,newScale.y,newScale.z};
+            pose.Position=new[]{newPos.x,newPos.y,newPos.z};
+            pose.Rotation=new[]{newRot.x,newRot.y,newRot.z,newRot.w};
+            return;
+        }
         bool bench=key.InteriorId==19;
         var layout=R14Interior.Get(key.InteriorId);
         var oldScale=V(payload.Scale);
@@ -200,6 +327,26 @@ internal static partial class R14Furnishing
     static string ItemAddress(R14Interior.Item item)
         =>!item.Native || UsesCatalogPlaceable(item.Id)?R14Catalog.Address(item.Id):item.Address;
 
+    static bool IsOldCustomMigratedModel(GameObject go,int id)
+    {
+        if(id<=0 || !R14VanillaMigration.TryGet(id,out _) || !R14Interior.HasLayout(id) ||
+           !R14Interior.Get(id).Native || UsesCatalogPlaceable(id))return false;
+        if(go.GetComponent<Placeable>() is {} p && p!=null &&
+           string.Equals(p.m_Addressable?.AssetGUID,R14Catalog.Address(id),StringComparison.OrdinalIgnoreCase))
+            return true;
+        if(go.transform.Find(Marker+id) is {} mark && mark!=null){
+            for(int i=0;i<mark.childCount;i++)
+                if(mark.GetChild(i).name.StartsWith("R14 ",StringComparison.Ordinal))return true;
+        }
+        return false;
+    }
+
+    static bool IsOldPreviewRevertedModel(GameObject go,int id)
+        => PreviewReverted.TryGetValue(id,out var rev)
+           && R14Interior.HasLayout(id) && !R14Interior.Get(id).Native
+           && go.GetComponent<Placeable>() is {} p && p!=null
+           && string.Equals(p.m_Addressable?.AssetGUID,rev.Guid,StringComparison.OrdinalIgnoreCase);
+
     internal static bool IsOldFittedModel(GameObject go,R4CargoKey key)
         =>(UsesCatalogPlaceable(key.InteriorId) && go.GetComponent<Placeable>()==null)
           || (key.InteriorId==19 && key.Name==MetalBench && go.transform.Find("OBJ_WorkBenchDrawer")==null)
@@ -207,7 +354,9 @@ internal static partial class R14Furnishing
           || (key.InteriorId==90 && go.GetComponentInChildren<WaterSource>(true)?.GetComponent<MeshCollider>()?.sharedMesh?.name
               !="R14 "+R14Interior.Get(90).Parts[0])
           || (key.InteriorId==91 && go.transform.Find("OBJ_KitchenCabinetDoorA")!=null)
-          || (key.InteriorId is 142 or 145 or 153 or 156 && go.GetComponent<Lock>()!=null);
+          || (key.InteriorId is 142 or 145 or 153 or 156 && go.GetComponent<Lock>()!=null)
+          || IsOldPreviewRevertedModel(go,key.InteriorId)
+          || IsOldCustomMigratedModel(go,key.InteriorId);
 
     // A native scene load can materialize a saved object before the ship
     // restores it. Keep its original until the replacement has its inventory.
@@ -272,12 +421,19 @@ internal static partial class R14Furnishing
             var item=R14Interior.Get(id);
             Prepare(id,"",V(item.Position),Quaternion.Euler(0,EffectiveFactoryYaw(item),0));
         }
-        if(saved?.Cargo is {} cargo)foreach(var row in cargo){
-            if(row?.Valid!=true || !R14Interior.HasLayout(row.Key.InteriorId) || row.Payload==null || row.PreferNative ||
-               string.IsNullOrEmpty(row.Key.Id) || Mod.IsUntouchedFactoryKettle(row))continue;
-            UpgradeFittedPose(row);
-            var q=row.Rotation;
-            Prepare(row.Key.InteriorId,row.Key.Id,V(row.Position),new Quaternion(q[0],q[1],q[2],q[3]));
+        if(saved?.Cargo is {} cargo){
+            Mod.UpgradeLegacyVanillaSupportOffsets(saved);
+            foreach(var row in cargo){
+                if(row?.Valid!=true || !R14Interior.HasLayout(row.Key.InteriorId) || row.Payload==null || row.PreferNative ||
+                   string.IsNullOrEmpty(row.Key.Id) || Mod.IsUntouchedFactoryKettle(row))continue;
+                try{UpgradeFittedPose(row);}
+                catch(Exception ex){
+                    MelonLoader.MelonLogger.Warning($"飞艇内装 {row.Key.InteriorId} 升级姿态失败，将在启用时重试：{ex.Message}");
+                    continue;
+                }
+                var q=row.Rotation;
+                Prepare(row.Key.InteriorId,row.Key.Id,V(row.Position),new Quaternion(q[0],q[1],q[2],q[3]));
+            }
         }
         void Prepare(int id,string instance,Vector3 local,Quaternion rotation){
             if(hull.PreparedFurniture.ContainsKey((id,instance)))return;
@@ -291,19 +447,58 @@ internal static partial class R14Furnishing
             }
         }
     }
+    static void NormalizeVanillaPlacementRules(DecorationItem deco,R14Interior.Item? item)
+    {
+        if(item==null || !EffectiveWallFlag(item))return;
+        if((deco.m_PlacementRules & PlaceMeshRules.AllowWallPlacement)==0 || item.Id==92)
+            deco.m_PlacementRules=(deco.m_PlacementRules & ~(PlaceMeshRules.AllowFloorPlacement|PlaceMeshRules.AllowStacking))
+                |PlaceMeshRules.AllowWallPlacement|PlaceMeshRules.IgnoreCloseObjects;
+    }
+
+    internal static void ClearEmptyNewContainer(GameObject go)
+    {
+        foreach(var bin in go.GetComponentsInChildren<Container>(true)){
+            if(bin==null)continue;
+            bin.DestroyAllGear();
+            bin.m_GearToInstantiate?.Clear();
+            bin.m_LootTableData=null;
+            bin.m_LockedLootTableData=null;
+            bin.m_LootTablePrefab=null;
+            bin.m_LockedLootTablePrefab=null;
+            bin.m_LootTable=null;
+            bin.m_ScriptedItemPrefabs=null;
+            bin.m_ChanceEmpty=100f;
+            bin.m_SpawnChance=100f;
+            bin.m_StartInspected=bin.m_Inspected=bin.m_RolledSpawnChance=true;
+            bin.m_NotPopulated=false;
+        }
+    }
+
+    static void FixMirrorWallPoint(GameObject go,int id)
+    {
+        if(id!=103)return;
+        var deco=go.GetComponent<DecorationItem>();
+        if(deco==null || deco.m_ReferencePoints==null)return;
+        foreach(var rp in deco.m_ReferencePoints){
+            if(rp==null || rp.m_ReferenceType!=DecorationItem.PlacementReference.ReferenceType.Wall || rp.m_Transform==null)continue;
+            var wp=rp.m_Transform;
+            if(Vector3.Dot(go.transform.InverseTransformDirection(wp.forward),Vector3.right)>.5f)
+                wp.localRotation*=Quaternion.Euler(0f,180f,0f);
+        }
+    }
+
     static void SetupDecoration(GameObject go,R14Interior.Item item)=>SetupDecoration(go,
-        ItemAddress(item),R14FurnitureNames.Key(item.Id),V(item.Size),EffectiveWallFlag(item),item.Native,!UsesCatalogPlaceable(item.Id));
+        ItemAddress(item),R14FurnitureNames.Key(item.Id),V(item.Size),EffectiveWallFlag(item),item.Native,!UsesCatalogPlaceable(item.Id),item);
 
     internal static void RestoreDecoration(GameObject go,string address,string name,int interiorId)
     {
         var item=interiorId>0 && interiorId<=R14Interior.Art.Value.Items.Length?R14Interior.Get(interiorId):null;
         bool catalogFixture=UsesCatalogPlaceable(interiorId);
         if(catalogFixture)address=R14Catalog.Address(interiorId);
-        bool forceWall=item!=null && EffectiveWallFlag(item) && interiorId==92;
+        FixMirrorWallPoint(go,interiorId);
         if(go.GetComponent<DecorationItem>() is {} existing){
             if(item!=null)SetDecorationName(existing,R14FurnitureNames.Key(interiorId),item.Native);
-            if(forceWall)existing.m_PlacementRules=(existing.m_PlacementRules & ~(PlaceMeshRules.AllowFloorPlacement|PlaceMeshRules.AllowStacking))
-                |PlaceMeshRules.AllowWallPlacement|PlaceMeshRules.IgnoreCloseObjects;
+            NormalizeVanillaPlacementRules(existing,item);
             if(catalogFixture){
                 existing.m_AllowInInventory=false;
                 existing.m_DecorationPrefab=new(address);
@@ -312,7 +507,7 @@ internal static partial class R14Furnishing
             return;
         }
         var size=go.GetComponentInChildren<Renderer>()?.bounds.size??Vector3.one;
-        SetupDecoration(go,address,item==null?name:R14FurnitureNames.Key(interiorId),size,item!=null && EffectiveWallFlag(item),item?.Native??true,!catalogFixture);
+        SetupDecoration(go,address,item==null?name:R14FurnitureNames.Key(interiorId),size,item!=null && EffectiveWallFlag(item),item?.Native??true,!catalogFixture,item);
         EnableFurnitureInteraction(go);
     }
     static void SetDecorationName(DecorationItem deco,string displayKey,bool native)
@@ -324,7 +519,7 @@ internal static partial class R14Furnishing
         }
         deco.m_DisplayName=new LocalizedString{m_LocalizationID=displayKey};
     }
-    static void SetupDecoration(GameObject go,string address,string display,Vector3 size,bool wall,bool native,bool allowInInventory=true)
+    static void SetupDecoration(GameObject go,string address,string display,Vector3 size,bool wall,bool native,bool allowInInventory=true,R14Interior.Item? item=null)
     {
         if(go.GetComponent<GearItem>()!=null)return;
         var deco=go.GetComponent<DecorationItem>();
@@ -344,9 +539,7 @@ internal static partial class R14Furnishing
             if(go.layer==vp_Layer.Default || go.layer==vp_Layer.TerrainObject)go.layer=vp_Layer.InteractiveProp;
         }
         if(!allowInInventory)deco.m_AllowInInventory=false;
-        if(wall && address==R14Interior.Get(92).Address)
-            deco.m_PlacementRules=(deco.m_PlacementRules & ~(PlaceMeshRules.AllowFloorPlacement|PlaceMeshRules.AllowStacking))
-                |PlaceMeshRules.AllowWallPlacement|PlaceMeshRules.IgnoreCloseObjects;
+        NormalizeVanillaPlacementRules(deco,item);
         SetDecorationName(deco,display,native);
         deco.m_DecorationPrefab=new(address);
         if(go.GetComponent<Placeable>() is {} placed)placed.m_Addressable=new(address);
@@ -355,7 +548,7 @@ internal static partial class R14Furnishing
     {
         var deco=go.GetComponent<DecorationItem>();
         if(deco==null)return;
-        var breakdown=go.GetComponent<BreakDown>();
+        var breakdown=deco.m_Breakdown ?? go.GetComponent<BreakDown>();
         if(breakdown!=null)breakdown.m_AllowEditModePlacement=true;
         deco.enabled=true;
         deco.GatherRenderers();
@@ -372,9 +565,33 @@ internal static partial class R14Furnishing
             nativeGo.SetActive(true);
             return nativeGo;
         }
-        // Old inventories may still request a former composed furnishing's address.
-        if(id is 19 or 153)return Prefab(item.Address);
-        if(item.Native)throw new InvalidDataException("Native item already has a game address: "+item.Name);
+        // Old inventories, shore containers, and ashore safehouses may still request
+        // a former composed furnishing's catalog address; forward straight to the vanilla prefab.
+        if(item.Native){
+            var prefab=Prefab(item.Address);
+            if(prefab.GetComponent<Placeable>()==null)
+                throw new InvalidDataException("Native item lacks Placeable for legacy catalog request: "+item.Name);
+            var prefabDeco=prefab.GetComponent<DecorationItem>();
+            bool needPocketable=prefabDeco!=null && !prefabDeco.m_AllowInInventory;
+            if(needPocketable || id==103){
+                var clone=UObject.Instantiate(prefab,library,false);
+                clone.name=prefab.name;
+                try{
+                    if(needPocketable){
+                        var cloneDeco=clone.GetComponent<DecorationItem>();
+                        if(cloneDeco!=null){
+                            cloneDeco.m_AllowInInventory=true;
+                            if(string.IsNullOrEmpty(cloneDeco.m_IconReference?.AssetGUID))
+                                cloneDeco.m_IconReference=new("6b2377a17bd75f04da5ad3fcfef48d35");
+                        }
+                    }
+                    FixMirrorWallPoint(clone,id);
+                    clone.SetActive(true);
+                    return clone;
+                }catch{UObject.Destroy(clone);throw;}
+            }
+            return prefab;
+        }
         var go=string.IsNullOrEmpty(item.Donor)?new GameObject(item.Name):UObject.Instantiate(Prefab(item.Donor),library,false);
         go.name=item.Name;
         go.transform.SetParent(library,false);
@@ -466,12 +683,15 @@ internal static partial class R14Furnishing
                     :ModelBounds(go);
                 var size=V(item.Size);
                 var scale=go.transform.localScale;
-                if(id is not (19 or 50)){
+                if(!item.KeepNativeScale && id is not (19 or 50)){
                     scale=new Vector3(size.x/Math.Max(.001f,b.size.x),size.y/Math.Max(.001f,b.size.y),size.z/Math.Max(.001f,b.size.z));
                     go.transform.localScale=scale;
                 }
                 offset=Vector3.Scale(new Vector3(b.center.x,b.min.y,b.center.z),scale);
                 if(firstPlacement)go.transform.position=pos-rot*offset;
+                if(R14VanillaMigration.TryGet(id,out var mig) && mig!=null && mig.ClearNewContainer)
+                    ClearEmptyNewContainer(go);
+                FixMirrorWallPoint(go,id);
             }else{
                 go=UObject.Instantiate(R14Catalog.Model(id),pos,rot,parent);
                 go.name=item.Name;
@@ -512,20 +732,27 @@ public sealed partial class Mod
     // In cabin edit mode a hit on a mesh or an appliance handle selects its furnishing.
     static partial void ResolveCargoDisplayName(R4CargoKey key,GameObject? root,ref string? label)
     {
-        if(key.InteriorId>0 && R14Interior.HasLayout(key.InteriorId)){
-            string display=R14Interior.Get(key.InteriorId).DisplayLabel();
+        R14Interior.Item? layout=key.InteriorId>0 && R14Interior.HasLayout(key.InteriorId)
+            ? R14Interior.Get(key.InteriorId) : null;
+        if(layout!=null && !layout.Native){
+            string display=layout.DisplayLabel();
             if(!string.IsNullOrWhiteSpace(display)){label=display;return;}
         }
         var target=root!=null?root:R4CargoIdentity.TryFindSaved(key);
-        if(target==null)return;
-        var gear=target.GetComponent<GearItem>();
-        if(gear!=null && !string.IsNullOrWhiteSpace(gear.DisplayName)){label=gear.DisplayName;return;}
-        var deco=target.GetComponent<DecorationItem>();
-        if(deco!=null && !string.IsNullOrWhiteSpace(deco.DisplayName)){label=deco.DisplayName;return;}
-        var container=target.GetComponent<Container>();
-        if(container?.LocalizedDisplayName is {} loc && loc.IsSet()){
-            string display=loc.Text();
-            if(!string.IsNullOrWhiteSpace(display)){label=display;return;}
+        if(target!=null){
+            var gear=target.GetComponent<GearItem>();
+            if(gear!=null && !string.IsNullOrWhiteSpace(gear.DisplayName)){label=gear.DisplayName;return;}
+            var deco=target.GetComponent<DecorationItem>();
+            if(deco!=null && !string.IsNullOrWhiteSpace(deco.DisplayName)){label=deco.DisplayName;return;}
+            var container=target.GetComponent<Container>();
+            if(container?.LocalizedDisplayName is {} loc && loc.IsSet()){
+                string display=loc.Text();
+                if(!string.IsNullOrWhiteSpace(display)){label=display;return;}
+            }
+        }
+        if(layout!=null){
+            string display=layout.DisplayLabel();
+            if(!string.IsNullOrWhiteSpace(display))label=display;
         }
     }
 

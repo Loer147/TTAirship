@@ -507,7 +507,11 @@ internal sealed partial class R4CargoPayload
     void Finish(GameObject root,R4CargoKey key,Vector3 pos,Quaternion rot)
     {
         if(key.Kind=="decoration" && Address.Length>0)R14Furnishing.RestoreDecoration(root,Address,key.Name,key.InteriorId);
-        else if(key.InteriorId==92)R14Furnishing.RestoreDecoration(root,Address.Length>0?Address:R14Interior.Get(92).Address,key.Name,92);
+        else if(key.InteriorId>0 && R14Interior.HasLayout(key.InteriorId) && R14Furnishing.EffectiveWallFlag(R14Interior.Get(key.InteriorId)))
+            R14Furnishing.RestoreDecoration(root,Address.Length>0?Address:R14Interior.Get(key.InteriorId).Address,key.Name,key.InteriorId);
+        if(key.InteriorId>0 && R14VanillaMigration.TryGet(key.InteriorId,out var mig) && mig!=null &&
+           mig.ClearNewContainer && !Parts.Any(p=>p.Kind=="container"))
+            R14Furnishing.ClearEmptyNewContainer(root);
         root.transform.SetPositionAndRotation(pos,rot);
         root.transform.localScale=new Vector3(Scale[0],Scale[1],Scale[2]);
         root.name=key.Name;
@@ -662,7 +666,9 @@ internal sealed partial class R4CargoPayload
     [MethodImpl(MethodImplOptions.NoInlining)]
     static void RestoreBreakdownPart(Part part,GameObject go)
     {
-        var bd=go.GetComponent<BreakDown>();bd.Deserialize(part.Data);bd.m_PostLoadBreakdown=false;
+        var bd=go.GetComponent<BreakDown>();
+        if(bd==null)return;
+        bd.Deserialize(part.Data);bd.m_PostLoadBreakdown=false;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -697,12 +703,10 @@ internal sealed partial class R4CargoPayload
                 gear.transform.SetParent(null,true);
             }
         }
-        if(gear.GetComponent<Rigidbody>() is {} rb && rb!=null && !rb.isKinematic)
-            rb.isKinematic=true;
+        Mod.FreezeCargoRigidbody(gear.gameObject,gear.GetComponent<Rigidbody>());
         if(gear.m_CookingPotItem is {} pot && pot!=null &&
-           pot.m_GearItemBeingCooked is {} food && food!=null &&
-           food.GetComponent<Rigidbody>() is {} foodRb && foodRb!=null && !foodRb.isKinematic)
-            foodRb.isKinematic=true;
+           pot.m_GearItemBeingCooked is {} food && food!=null)
+            Mod.FreezeCargoRigidbody(food.gameObject,food.GetComponent<Rigidbody>());
     }
 
     static void RestoreSlot(GearPlacePoint point,PackedDecoration? row,string slotData="")

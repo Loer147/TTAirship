@@ -471,11 +471,23 @@ internal sealed partial class AirshipAsset : IDisposable
         actions.Add(id,input);
     }
 
+    static bool IsExteriorStructureCollider(string name)
+        => name is "COL_MOV_PlatformDeck" or "COL_MOV_LadderHatch"
+        || name.StartsWith("COL_MOV_PlatformEdge_",StringComparison.Ordinal)
+        || name.StartsWith("COL_MOV_Handrail_",StringComparison.Ordinal)
+        || name.StartsWith("COL_MOV_Ladder_",StringComparison.Ordinal)
+        || name.StartsWith("COL_EXT_",StringComparison.Ordinal);
+
     void Register(Collider collider, ColliderData data)
     {
         if(HullSupport==null && !data.IsTrigger && data.Name.StartsWith("COL_CAB_Floor_",StringComparison.Ordinal))HullSupport=collider;
         if(data.Name=="COL_CAB_Floor_Cockpit_Engine_Saloon" && !data.IsTrigger)CockpitFloor=collider;
         collider.isTrigger = data.IsTrigger;
+        // Exterior hull and boarding platform/ladder surfaces sit on Buildings (11) so
+        // IsPositionOverGround rejects outdoor ground placements (Rock Cache, Campfire)
+        // while COL_CAB_* cabin floors/stairs remain on Default (0).
+        if(!data.IsTrigger && IsExteriorStructureCollider(data.Name))
+            collider.gameObject.layer = Il2Cpp.vp_Layer.Buildings;
         if(!data.IsTrigger && R4Footsteps.Surface(data.Name,data.Role) is string surface)
             collider.gameObject.tag=surface;
         int id = collider.GetInstanceID();

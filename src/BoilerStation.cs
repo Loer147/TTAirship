@@ -130,7 +130,10 @@ internal sealed partial class BoilerStation : IDisposable
 
     static void RestoreFuelLimit(FuelLimit? __state)
     {
-        if(__state!=null)__state.Manager.m_MaxDurationHoursOfFire=__state.Hours;
+        if(__state!=null){
+            __state.Manager.m_MaxDurationHoursOfFire=__state.Hours;
+            active?.IsolateDonorFire(refreshTemperature:true);
+        }
     }
 
     // Fire.Update asks for this increment before checking whether the fire has
@@ -313,6 +316,33 @@ internal sealed partial class BoilerStation : IDisposable
             }
         }
         holder.SetActive(true);
+        IsolateDonorFire();
+    }
+
+    // Keep the hidden donor stove out of vanilla FireManager / HeatSourceManager
+    // lists so it cannot leak heat outdoors, bypass darkness checks, or auto-cook
+    // floor items, while Fire.Update / HeatSource.Update / Panel_FeedFire stay live.
+    void IsolateDonorFire(bool refreshTemperature=false)
+    {
+        if(fire==null)return;
+        bool detached=false;
+        if(FireManager.m_Fires!=null && FireManager.m_Fires.Contains(fire)){
+            FireManager.RemoveFire(fire);
+            detached=true;
+        }
+        if(fire.m_HeatSource is {} hs && hs!=null){
+            if(!hs.m_MaskTempIncrease){
+                hs.m_MaskTempIncrease=true;
+                detached=true;
+            }
+            var hsm=GameManager.GetHeatSourceManagerComponent();
+            if(hsm!=null && hsm.m_HeatSources!=null && hsm.m_HeatSources.Contains(hs)){
+                hsm.RemoveHeatSource(hs);
+                detached=true;
+            }
+        }
+        if(refreshTemperature && detached && GameManager.GetWeatherComponent() is {} weather && weather!=null && weather.m_HasCalculatedTemperature)
+            weather.CalculateCurrentTemperature();
     }
 
     internal void InteractFire()
@@ -894,6 +924,7 @@ internal sealed partial class BoilerStation : IDisposable
             pendingFire=null;pendingFuel=null;
         }
         UpdateDampedFire(nowMinutes);
+        IsolateDonorFire(refreshTemperature:true);
         OpenRequestedMenu();
         if(fireMenu && Time.frameCount-fireMenuFrame>2) {
             var start=InterfaceManager.GetPanel<Panel_FireStart>();
@@ -924,7 +955,7 @@ internal sealed partial class BoilerStation : IDisposable
         var native=fire!;
         var t=native.transform;var pos=t.localPosition;var rot=t.localRotation;
         try{native.m_SkipSerialization=false;native.Deserialize(json);}
-        finally{native.m_SkipSerialization=true;t.localPosition=pos;t.localRotation=rot;}
+        finally{native.m_SkipSerialization=true;t.localPosition=pos;t.localRotation=rot;IsolateDonorFire(refreshTemperature:true);}
     }
 
     void UpdateDampedFire(double nowMinutes)
@@ -1075,6 +1106,7 @@ internal sealed partial class BoilerStation : IDisposable
 
     void RemoveStoveDonor()
     {
+        IsolateDonorFire();
         if(stove!=null)FireManager.m_WoodStoves?.Remove(stove);
         if(holder!=null){holder.SetActive(false);UObject.Destroy(holder);}
         stove=null;fire=null;holder=null;

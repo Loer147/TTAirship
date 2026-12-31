@@ -174,8 +174,13 @@ public sealed partial class Mod
         try{
             var pos=V(row.Position);var rot=CargoRotation(row.Rotation);
             if(root==null)root=row.Payload.Restore(key,pos,rot);
-            else if(R14Furnishing.IsOldFittedModel(root,key))
-                root=R14Furnishing.ReplaceFittedModel(root,new(){Key=key,Payload=row.Payload},pos,rot);
+            else if(R14Furnishing.LegacyFurniture(key,row.Payload) || R14Furnishing.IsOldFittedModel(root,key)){
+                var pose=new R4CargoPose{Key=key,Payload=row.Payload,Position=new[]{pos.x,pos.y,pos.z},Rotation=new[]{rot.x,rot.y,rot.z,rot.w}};
+                R14Furnishing.UpgradeFittedPose(pose);
+                pos=V(pose.Position);rot=CargoRotation(pose.Rotation);
+                row.Position=A(pos);row.Rotation=CargoArray(rot);
+                root=R14Furnishing.ReplaceFittedModel(root,pose,pos,rot);
+            }
             else row.Payload.ApplyToExisting(root,key,pos,rot);
             localShoreDecorations[CargoToken(key)]=root;
         }catch(Exception ex){ReportCargoProblem(key,ex);}
@@ -470,7 +475,7 @@ public sealed partial class Mod
     {
         var mask=new Dictionary<string,R4CargoPayload>(StringComparer.Ordinal);
         if(saved?.Cargo!=null)foreach(var pose in saved.Cargo)
-            if(pose.Payload!=null)mask[CargoToken(pose.Key)]=pose.Payload;
+            if(pose.Payload!=null && !pose.PreferNative)mask[CargoToken(pose.Key)]=pose.Payload;
         savedCargoMask=mask;
     }
     static IEnumerable<GameObject> ShipSaveRoots()
@@ -478,9 +483,13 @@ public sealed partial class Mod
         if(!cargoSaveAuthoritative || cargoRegion!=GameManager.m_ActiveScene)yield break;
         var visited=new HashSet<int>();
         foreach(var item in deckItems.Values){
-            if(!item.CurrentPayload || item.Root==null || item.Held || CargoInPlayerUse(item.Root) || CargoIsStored(item.Root) ||
-                !savedCargoMask.TryGetValue(CargoToken(item.Pose.Key),out var saved) || !ReferenceEquals(saved,item.Pose.Payload))continue;
-            foreach(var obj in CargoContents(item.Root,item.Pose.Payload,visited))yield return obj;
+            if(item.Root==null || CargoIsStored(item.Root))continue;
+            bool inUse=item.Held || CargoInPlayerUse(item.Root);
+            var payload=item.Pose.Payload;
+            bool authoritative=inUse ? (payload!=null && !item.Pose.PreferNative) : item.CurrentPayload;
+            if(!authoritative || payload==null ||
+                !savedCargoMask.TryGetValue(CargoToken(item.Pose.Key),out var saved) || !ReferenceEquals(saved,payload))continue;
+            foreach(var obj in CargoContents(item.Root,payload,visited))yield return obj;
         }
         foreach(var item in hiddenCargo.Values)if(item!=null && !item.activeInHierarchy)yield return item;
         var extraWarming=new List<GameObject>();

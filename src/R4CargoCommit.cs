@@ -32,7 +32,7 @@ public sealed partial class Mod
         if(activeSnappedSlot!=null && cand==activeSnappedSlot){
             if(requireDeckSlot && DeckOwner(cand.transform)==null)return false;
         }else{
-            if((root.transform.position-cand.transform.position).sqrMagnitude>.06f*.06f)return false;
+            if((root.transform.position-cand.transform.position).sqrMagnitude>.04f*.04f)return false;
             if(requireDeckSlot && DeckOwner(cand.transform)==null)return false;
         }
         if(!CanSlotAcceptGear(cand,gear))return false;
@@ -724,6 +724,41 @@ public sealed partial class Mod
         return true;
     }
 
+    static bool IsShipDecalCollider(AirshipAsset owner,Collider? c)
+        => c!=null && (owner.Owns(c) || OwnsExternalMountCollider(c) || DeckOwns(c.transform) ||
+            FindOccupyingDeckSlotOwner(c.gameObject,out _)!=null);
+
+    static bool IsDecalTargetOnAirship(PlayerManager pm,AirshipAsset owner,DecalProjectorInstance decal)
+    {
+        if(owner.Root==null)return false;
+        R4CabinShape.Prepare(owner.Data);
+        var pos=decal.m_Pos;
+        var normal=decal.m_Normal;
+        var hull=owner.Root.transform;
+        if(R4CabinShape.ContainsCabinCargo(hull.InverseTransformPoint(pos)))return true;
+        if(normal.sqrMagnitude>1e-6f){
+            var n=normal.normalized;
+            if(R4CabinShape.ContainsCabinCargo(hull.InverseTransformPoint(pos+n*.02f)))return true;
+        }
+        int mask=PlayerManager.GetLayerMaskForPlaceMeshRaycast();
+        var cam=GameManager.GetMainCamera();
+        if(cam!=null){
+            float maxDist=Mathf.Max(pm.m_PlacementDistanceFar,pm.m_PlacementDistance)+.5f;
+            if(maxDist<1f)maxDist=10f;
+            var ct=cam.transform;
+            if(Physics.Raycast(ct.position,ct.forward,out var decalHit,maxDist,mask,QueryTriggerInteraction.Ignore) &&
+               IsShipDecalCollider(owner,decalHit.collider))
+                return true;
+        }
+        if(normal.sqrMagnitude>1e-6f){
+            var n=normal.normalized;
+            if(Physics.Raycast(pos+n*.05f,-n,out var surfaceHit,.12f,mask,QueryTriggerInteraction.Ignore) &&
+               IsShipDecalCollider(owner,surfaceHit.collider))
+                return true;
+        }
+        return false;
+    }
+
     static void CargoAfterPositionCheck(PlayerManager __instance,ref MeshLocationCategory __result)
     {
         var root=checkingPlacement;
@@ -732,7 +767,15 @@ public sealed partial class Mod
         checkingPlacement=null;
         placementHit=null;
         var owner=PlacementShip;
-        if(owner==null || root==null || __instance.m_ObjectToPlace!=root)return;
+        if(owner==null)return;
+        if(__instance.m_ObjectToPlace==null && __instance.m_DecalToPlace is {} decal && decal!=null){
+            if(__result<MeshLocationCategory.Invalid && IsDecalTargetOnAirship(__instance,owner,decal)){
+                __result=MeshLocationCategory.Invalid;
+                __instance.m_MeshLocationCategory=MeshLocationCategory.Invalid;
+            }
+            return;
+        }
+        if(root==null || __instance.m_ObjectToPlace!=root)return;
         // Sync current LateUpdate ghost transforms so Collider.bounds matches
         // the newly posed preview before checking floor/face support.
         Physics.SyncTransforms();

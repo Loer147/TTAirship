@@ -24,6 +24,7 @@ internal sealed class R4CargoPose
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? NativeRegion {get;set;}
     internal R4CargoPayload.RetryBudget Retry=new();
+    internal bool LegacySupportOffsetApplied;
 
     internal bool Valid=>Key!=null && Position is {Length:3} && Rotation is {Length:4}
         && LastWorld is {Length:3} && LastRotation is {Length:4}
@@ -57,11 +58,12 @@ public sealed partial class Mod
         internal void Freeze()
         {
             var rb=Root.GetComponent<Rigidbody>();
-            if(rb!=null && !rb.isKinematic){rb.isKinematic=true;Frozen=rb;}
+            if(rb!=null && !rb.isKinematic)Frozen=rb;
+            FreezeCargoRigidbody(Root,rb);
         }
         internal void ReleasePhysicsOnly()
         {
-            if(Frozen!=null && Frozen.isKinematic)Frozen.isKinematic=false;
+            if(Frozen!=null && Frozen.isKinematic)Utils.SetIsKinematic(Frozen,false);
             Frozen=null;
         }
         internal void Release()
@@ -541,9 +543,20 @@ public sealed partial class Mod
         CarryExternalMounts();
     }
 
+    internal static void FreezeCargoRigidbody(GameObject? root,Rigidbody? rb)
+    {
+        if(rb!=null){
+            if(!rb.isKinematic)Utils.SetIsKinematic(rb,true);
+            if(rb.collisionDetectionMode!=CollisionDetectionMode.Discrete)rb.collisionDetectionMode=CollisionDetectionMode.Discrete;
+            if(rb.interpolation!=RigidbodyInterpolation.None)rb.interpolation=RigidbodyInterpolation.None;
+        }
+        if(root!=null && root.GetComponent<StoneItem>() is {} stone && stone!=null && stone.IsThrown())
+            stone.SetThrown(false);
+    }
+
     static void HandOffNestedStanding(DeckItem item)
     {
-        if(item.Root!=null && item.Root.GetComponent<Rigidbody>() is {} rb && rb!=null && !rb.isKinematic)rb.isKinematic=true;
+        if(item.Root!=null)FreezeCargoRigidbody(item.Root,item.Root.GetComponent<Rigidbody>());
         item.Frozen=null;
         if(item.Root!=null)ForgetStanding(item.Root.GetInstanceID(),item);
     }
@@ -563,13 +576,20 @@ public sealed partial class Mod
                 // after placement. The parent now positions and serializes it.
                 HandOffNestedStanding(item);continue;
             }
-            if(frozen && (item.Root==null || item.Held || CargoInPlayerUse(item.Root) || CargoIsStored(item.Root))){
+            bool inUse=item.Held || (item.Root!=null && CargoInPlayerUse(item.Root));
+            if(frozen && (item.Root==null || inUse || CargoIsStored(item.Root))){
                 if(item.Root!=null)CargoLifted(item.Root);
                 else ReleaseCargoClaim(item.Pose.Key);
                 continue;
             }
+            if(!frozen && inUse && (item.Pose.Payload==null || item.Pose.PreferNative)){
+                // Held/in-use cargo without an authoritative ship payload remains unmasked
+                // in the native scene save; omit it here to avoid conflicting duplicates.
+                ReleaseCargoClaim(item.Pose.Key);
+                continue;
+            }
             // Leave the last known pose intact if the native scene has already unloaded.
-            bool live=item.Root!=null && item.Root.activeInHierarchy && !item.Held;
+            bool live=item.Root!=null && item.Root.activeInHierarchy && !inUse;
             if(live && scene==GameManager.m_ActiveScene){
                 item.CurrentPayload=false;
                 try{
@@ -973,11 +993,183 @@ public sealed partial class Mod
         state.Cargo=cleaned.ToArray();
     }
 
+    static readonly Dictionary<int,(float FactoryTopDeltaY,float OwnHeightDeltaY)> previewSurfaceDeltas=new()
+    {
+        [9]=(.0150f,.1150f),
+        [28]=(.0220f,.1220f),
+        [99]=(.1187f,.1187f),
+        [119]=(-.0050f,.0200f),
+        [146]=(.0720f,.1220f),
+        [147]=(.0720f,.1220f),
+    };
+    static readonly Dictionary<int,(int SupportId,Vector3 PreviewBottom)> previewSurfaceResting=new()
+    {
+        [10]=(9,new(4.1000f,2.5394f,3.1800f)),
+        [11]=(9,new(4.0800f,2.5387f,2.3600f)),
+        [17]=(9,new(4.1000f,2.5334f,2.7800f)),
+        [18]=(9,new(4.1000f,2.5415f,2.7800f)),
+        [29]=(28,new(-4.1050f,2.5420f,3.9100f)),
+        [113]=(99,new(1.4700f,1.6693f,-12.4250f)),
+        [114]=(99,new(1.4670f,1.7128f,-12.4250f)),
+        [120]=(119,new(-.4600f,3.0954f,-12.4850f)),
+        [121]=(119,new(-.4600f,3.1045f,-12.4850f)),
+        [122]=(119,new(-.0200f,3.0838f,-12.4850f)),
+        [123]=(119,new(-.0230f,3.1071f,-12.4850f)),
+        [152]=(146,new(-4.1050f,2.5920f,9.7200f)),
+        [153]=(147,new(4.1050f,2.5920f,10.8000f)),
+    };
+
+    internal static void UpgradeLegacyVanillaSupportOffsets(SavedShip? state)
+    {
+        if(state?.Cargo==null || state.Cargo.Length==0)return;
+        var byKeyId=new Dictionary<string,R4CargoPose>(StringComparer.Ordinal);
+        var upgradedSurfaces=new Dictionary<string,(int InteriorId,string NewName,float OldBottomY,bool Untouched)>(StringComparer.Ordinal);
+        var untouchedSurfaceIds=new HashSet<int>();
+        var previewSurfaces=new Dictionary<string,(int InteriorId,float FactoryTopDeltaY,float OwnHeightDeltaY,bool Untouched)>(StringComparer.Ordinal);
+        var untouchedPreviewSurfaceIds=new HashSet<int>();
+        foreach(var row in state.Cargo){
+            if(row?.Valid!=true)continue;
+            if(!string.IsNullOrEmpty(row.Key.Id) && !byKeyId.ContainsKey(row.Key.Id))
+                byKeyId[row.Key.Id]=row;
+            if(row.Payload==null || row.PreferNative || string.IsNullOrEmpty(row.Key.Id))continue;
+            if(previewSurfaceDeltas.TryGetValue(row.Key.InteriorId,out var prevDelta) &&
+               R14Furnishing.IsLegacyPreviewItem(row.Key,row.Payload)){
+                bool prevUntouched=R14Furnishing.IsUntouchedLegacyPreviewItem(row);
+                previewSurfaces[row.Key.Id]=(row.Key.InteriorId,prevDelta.FactoryTopDeltaY,prevDelta.OwnHeightDeltaY,prevUntouched);
+                if(prevUntouched)untouchedPreviewSurfaceIds.Add(row.Key.InteriorId);
+                continue;
+            }
+            if(!R14Furnishing.IsLegacyCustomCatalog(row.Key,row.Payload))continue;
+            var layout=R14Interior.Get(row.Key.InteriorId);
+            var newName=R14Furnishing.TryGetPrefabName(layout.Address);
+            if(newName.Length==0)continue;
+            if(!R14VanillaMigration.TryGet(row.Key.InteriorId,out var surfMig) || surfMig==null)continue;
+            var surfPos=V(row.Position);
+            var surfRot=CargoRotation(row.Rotation);
+            var surfScale=row.Payload.Scale is {Length:3} ? V(row.Payload.Scale) : Vector3.one;
+            float surfOldBottomY=(surfPos+surfRot*Vector3.Scale(surfScale,surfMig.OldFootOffset)).y;
+            bool surfUntouched=R14Furnishing.IsUntouchedLegacyCustomCatalog(row,surfMig);
+            upgradedSurfaces[row.Key.Id]=(row.Key.InteriorId,newName,surfOldBottomY,surfUntouched);
+            if(surfUntouched)untouchedSurfaceIds.Add(row.Key.InteriorId);
+        }
+        if(upgradedSurfaces.Count==0 && previewSurfaces.Count==0)return;
+
+        foreach(var row in state.Cargo){
+            if(row?.Valid!=true || row.LegacySupportOffsetApplied)continue;
+            if(R14VanillaMigration.TryGet(row.Key.InteriorId,out var selfMig) && selfMig!=null &&
+               R14Furnishing.IsUntouchedLegacyCustomCatalog(row,selfMig))
+                continue;
+            if(R14Furnishing.IsUntouchedLegacyPreviewItem(row))
+                continue;
+
+            var curPos=V(row.Position);
+            var curRot=CargoRotation(row.Rotation);
+            var comparePos=curPos;
+            var restOffset=Vector3.zero;
+            bool restIsNative=false,hasRestOffset=false;
+            if(row.Key.InteriorId>0 && R14Interior.HasLayout(row.Key.InteriorId)){
+                var restLayout=R14Interior.Get(row.Key.InteriorId);
+                restIsNative=restLayout.Native;
+                Vector3? savedScale=row.Payload?.Scale is {Length:3} ? V(row.Payload.Scale) : null;
+                if(restLayout.Native && R14Furnishing.TryGetNativeFactoryOffset(restLayout,savedScale,out var off)){
+                    restOffset=off;
+                    hasRestOffset=true;
+                    comparePos=curPos+curRot*restOffset;
+                }
+            }
+
+            if(previewSurfaces.Count>0 && !previewSurfaces.ContainsKey(row.Key.Id??"")){
+                var prevAncestors=new List<(int InteriorId,float FactoryTopDeltaY,float OwnHeightDeltaY,bool Untouched,bool Direct)>();
+                var prevVisited=new HashSet<string>(StringComparer.Ordinal);
+                var sup=row.SupportKey;
+                for(int hop=0;hop<8 && sup!=null && !string.IsNullOrEmpty(sup.Id) && prevVisited.Add(sup.Id);hop++){
+                    if(previewSurfaces.TryGetValue(sup.Id,out var ps))
+                        prevAncestors.Add((ps.InteriorId,ps.FactoryTopDeltaY,ps.OwnHeightDeltaY,ps.Untouched,hop==0));
+                    sup=byKeyId.TryGetValue(sup.Id,out var parentRow) ? parentRow.SupportKey : null;
+                }
+                if(row.OriginalMount && previewSurfaceResting.TryGetValue(row.Key.InteriorId,out var pr) &&
+                   untouchedPreviewSurfaceIds.Contains(pr.SupportId) &&
+                   (!restIsNative || hasRestOffset) &&
+                   Vector3.Distance(comparePos,pr.PreviewBottom)<.18f){
+                    var targetBottom=V(R14Interior.Get(row.Key.InteriorId).Position);
+                    row.Position=A(targetBottom-curRot*restOffset);
+                    row.LegacySupportOffsetApplied=true;
+                    if(prevAncestors.Count>0 && prevAncestors[0].Direct && row.SupportKey!=null)
+                        row.SupportKey.Name=R14Interior.Get(prevAncestors[0].InteriorId).Name;
+                    continue;
+                }
+                if(prevAncestors.Count>0){
+                    float revertDy=0f;
+                    foreach(var (_,factoryDy,ownDy,untouched,_) in prevAncestors){
+                        revertDy-=untouched ? factoryDy : ownDy;
+                        if(untouched)break;
+                    }
+                    if(MathF.Abs(revertDy)>1e-4f){
+                        row.Position[1]+=revertDy;
+                        row.LegacySupportOffsetApplied=true;
+                    }
+                    if(prevAncestors[0].Direct && row.SupportKey!=null)
+                        row.SupportKey.Name=R14Interior.Get(prevAncestors[0].InteriorId).Name;
+                    continue;
+                }
+            }
+            if(upgradedSurfaces.Count==0)continue;
+
+            var ancestors=new List<(int InteriorId,string NewName,float OldBottomY,bool Untouched,bool Direct)>();
+            var visited=new HashSet<string>(StringComparer.Ordinal);
+            var curSupport=row.SupportKey;
+            for(int hop=0;hop<8 && curSupport!=null && !string.IsNullOrEmpty(curSupport.Id) && visited.Add(curSupport.Id);hop++){
+                if(upgradedSurfaces.TryGetValue(curSupport.Id,out var surf))
+                    ancestors.Add((surf.InteriorId,surf.NewName,surf.OldBottomY,surf.Untouched,hop==0));
+                curSupport=byKeyId.TryGetValue(curSupport.Id,out var parentRow) ? parentRow.SupportKey : null;
+            }
+
+            if(row.OriginalMount && row.Key.InteriorId>0 &&
+               R14VanillaMigration.TryGetRestingSync(row.Key.InteriorId,out var sync) && sync!=null &&
+               untouchedSurfaceIds.Contains(sync.SupportId) &&
+               Vector3.Distance(comparePos,sync.OldPos)<.045f){
+                var delta=sync.NewPos-sync.OldPos;
+                row.Position=A(curPos+delta);
+                row.LegacySupportOffsetApplied=true;
+                if(row.SupportKey!=null && ancestors.Count>0 && ancestors[0].Direct && ancestors[0].NewName.Length>0)
+                    row.SupportKey.Name=ancestors[0].NewName;
+                continue;
+            }
+
+            if(ancestors.Count==0)continue;
+            float resolvedDy=0f;
+            foreach(var (surfaceId,_,surfOldBottomY,surfUntouched,_) in ancestors){
+                if(surfUntouched){
+                    if(R14VanillaMigration.TryResolveSurfaceDeltaY(surfaceId,comparePos.y,out float dy)){
+                        resolvedDy+=dy;
+                        break;
+                    }
+                }else if(R14VanillaMigration.TryGet(surfaceId,out var surfMig) && surfMig!=null){
+                    if(surfaceId==169){
+                        float relY=comparePos.y-(surfOldBottomY-surfMig.OldPos.y);
+                        if(R14VanillaMigration.TryResolveSurfaceDeltaY(169,relY,out float dy))
+                            resolvedDy+=dy;
+                    }else if(R14VanillaMigration.TryResolveSurfaceDeltaY(surfaceId,comparePos.y,out float dy)){
+                        float ownDy=dy-(R14Interior.Get(surfaceId).Position[1]-surfMig.OldPos.y);
+                        if(MathF.Abs(ownDy)>1e-4f)resolvedDy+=ownDy;
+                    }
+                }
+            }
+            if(MathF.Abs(resolvedDy)>1e-4f){
+                row.Position[1]+=resolvedDy;
+                row.LegacySupportOffsetApplied=true;
+            }
+            if(row.SupportKey!=null && ancestors[0].Direct && ancestors[0].NewName.Length>0)
+                row.SupportKey.Name=ancestors[0].NewName;
+        }
+    }
+
     static void LoadCargo(SavedShip state,string? previousShipRegion=null)
     {
         legacyRecovery=null;
         NormalizeLegacyDummyPotCargo(state);
         UpgradeLegacyCatalogPlaceables(state);
+        UpgradeLegacyVanillaSupportOffsets(state);
         RetireUntouchedFactoryKettleCargo(state);
         DeduplicateStackedPlaceableCargo(state);
         missingCargo.AddRange((state.Cargo??Array.Empty<R4CargoPose>()).Where(x=>x!=null&&x.Valid));
@@ -1386,20 +1578,29 @@ public sealed partial class Mod
         return true;
     }
 
+    static bool InDeployedPlatformVolume(Vector3 localPos,float platformOuterX)
+        => platformOuterX<-4.45f
+           && localPos.x>=Mathf.Max(-5.90f,platformOuterX-.12f) && localPos.x<=-4.25f
+           && localPos.y>=-.30f && localPos.y<=2.20f
+           && localPos.z>=13.45f && localPos.z<=15.05f;
+
     internal static void CarrySettlingCargo(Vector3 oldShipPos,Quaternion oldShipRot,Vector3 nextShipPos,Quaternion nextShipRot)
     {
         CarryExternalSettlingPreview(oldShipPos,oldShipRot,nextShipPos,nextShipRot);
         if(settlingCargo.Count==0 || ship?.Root==null)return;
         var invOld=Quaternion.Inverse(oldShipRot);
         var rotDelta=nextShipRot*invOld;
+        float platformOuterX=ship.PlatformOuterX;
+        bool CanCarry(Vector3 localPos)
+            => R4CabinShape.ContainsCabinCargo(localPos) || InDeployedPlatformVolume(localPos,platformOuterX);
         foreach(var entry in settlingCargo.Values){
             var root=entry.Root;
             if(root==null || !root.activeInHierarchy || CargoIsStored(root) || CargoInPlayerUse(root) || IsRegisteredDeckCargo(root))continue;
             var t=root.transform;
             var localPos=invOld*(t.position-oldShipPos);
-            if(!R4CabinShape.ContainsCabinCargo(localPos)){
+            if(!CanCarry(localPos)){
                 var b=CargoBounds(root);
-                if(b.size.sqrMagnitude<=0 || !R4CabinShape.ContainsCabinCargo(invOld*(b.center-oldShipPos)))continue;
+                if(b.size.sqrMagnitude<=0 || !CanCarry(invOld*(b.center-oldShipPos)))continue;
             }
             t.SetPositionAndRotation(nextShipPos+nextShipRot*localPos,rotDelta*t.rotation);
         }

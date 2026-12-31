@@ -19,7 +19,9 @@ internal sealed class R4CabinFixtures
     static readonly Lazy<Pack> art=new(Read);
     internal static int[] OmittedFaces(string name)=>art.Value.HullLampFaces.TryGetValue(name,out var faces)?faces:Array.Empty<int>();
     readonly Circuit[] circuits={new("驾驶舱灯"),new("大厅灯"),new("卧室灯"),new("卫生间灯"),new("走廊灯")};
-    readonly R4Presentation spotDisplay=new("探照灯"),spotAir=new("探照灯雾光"),thermometerDisplay=new("舱温表");
+    readonly R4Presentation spotDisplay=new("探照灯"),spotAir=new("探照灯雾光"),thermometerDisplay=new("舱温表"),
+        illuminationDisplay=new("舱内作业照明");
+    readonly Il2Cpp.MissionIlluminationArea? illumination;
     readonly Material glass,litGlass,searchlightGlass,litSearchlightGlass;
     readonly Texture2D glowingAtlas,searchlightRadiance;
     readonly byte[] litOpalBytes;
@@ -43,6 +45,7 @@ internal sealed class R4CabinFixtures
         internal readonly R4Presentation Display;
         internal Circuit(string name)=>Display=new(name);
         internal readonly List<Light> Sources=new();
+        internal readonly List<Light> MainLights=new();
         internal Transform Rocker=null!;
         internal Quaternion Rest;
         internal readonly List<Renderer> Globes=new();
@@ -281,8 +284,14 @@ internal sealed class R4CabinFixtures
                 // contact without stamping the cone of a downlight on the wall.
                 mainLights.Add(AddLight(c.Sources,item.Name+" opal light",position,2.05f,item.Intensity*.23f,
                     warmWhite,castsShadows:false));
-                mainLights.Add(AddLight(c.Sources,item.Name+" room light",position,item.Radius,item.Intensity*.86f,warmWhite));
-            }else mainLights.Add(AddLight(c.Sources,item.Name,position,item.Radius,item.Intensity,warmWhite,publicRoom:item.Channel=="hall"));
+                var roomLight=AddLight(c.Sources,item.Name+" room light",position,item.Radius,item.Intensity*.86f,warmWhite);
+                mainLights.Add(roomLight);
+                c.MainLights.Add(roomLight);
+            }else{
+                var mainLight=AddLight(c.Sources,item.Name,position,item.Radius,item.Intensity,warmWhite,publicRoom:item.Channel=="hall");
+                mainLights.Add(mainLight);
+                c.MainLights.Add(mainLight);
+            }
             foreach(var bounce in item.Bounces){
                 bounceLights.Add(AddLight(c.Sources,item.Channel+" reflected light "+bounce.Name,AirshipAsset.V(bounce.Position),
                     bounce.Radius,bounce.Intensity,new Color(1f,.77f,.54f),castsShadows:false,publicRoom:item.Channel=="hall"));
@@ -298,6 +307,9 @@ internal sealed class R4CabinFixtures
                 new Color(1f,.87f,.70f),AirshipAsset.V(spot.Direction),spot.Outer,spot.Inner);
         atmosphere=new R4LightAtmosphere(searchlights,own);
         highlights=new R4RoomHighlights(root,glazing,pack.Windows,Channel,own,windowSurfaces);
+        var illuminationRoot=Child("cabin illumination",Vector3.zero);
+        illumination=illuminationRoot.gameObject.AddComponent<Il2Cpp.MissionIlluminationArea>();
+        if(illumination!=null)illumination.m_Radius=0f;
         ApplyTone(AirshipOptions.LightTone);
         Update(false,false,false,false,false,false,float.NaN,0);
     }
@@ -317,8 +329,70 @@ internal sealed class R4CabinFixtures
         searchlightTravel=next;
     }
 
+    static bool CircuitReachesRoom(int index,string? roomDoor,bool bedroomDoorOpen,bool bathroomDoorOpen) => roomDoor switch {
+        "bedroom.door" => index==2 || (bedroomDoorOpen && index is 1 or 4),
+        "bathroom.door" => index==3 || (bathroomDoorOpen && index==4),
+        _ => index is 0 or 1 or 4 || (bedroomDoorOpen && index==2) || (bathroomDoorOpen && index==3)
+    };
+
+    internal void UpdateIllumination(Transform? hullRoot,Vector3? playerWorldFeet,bool aboard,
+        bool bedroomDoorOpen,bool bathroomDoorOpen,bool furnished)
+    {
+        if(!illuminationDisplay.Ready)return;
+        try{
+            if(illumination==null)return;
+            if(!aboard || playerWorldFeet==null || hullRoot==null){
+                illumination.m_Radius=0f;
+                return;
+            }
+            var localFeet=hullRoot.InverseTransformPoint(playerWorldFeet.Value);
+            if(!float.IsFinite(localFeet.sqrMagnitude)){
+                illumination.m_Radius=0f;
+                return;
+            }
+            var localChest=localFeet+Vector3.up;
+            bool inCabin=R4CabinShape.Contains(localFeet) ||
+                (localFeet.y>=R4CabinShape.FloorAt(localFeet)-.25f && R4CabinShape.Contains(localChest));
+            if(!inCabin){
+                illumination.m_Radius=0f;
+                return;
+            }
+            var roomDoor=R4MachineMix.RoomDoorAt(localFeet.x,localFeet.z,furnished);
+            bool lit=false;
+            for(int i=0;i<circuits.Length && !lit;i++){
+                if(!CircuitReachesRoom(i,roomDoor,bedroomDoorOpen,bathroomDoorOpen))continue;
+                var c=circuits[i];
+                if(c.State!=true)continue;
+                foreach(var light in c.MainLights){
+                    if(light==null || !light.enabled)continue;
+                    float reach=light.range*.75f;
+                    if((localChest-light.transform.localPosition).sqrMagnitude<=reach*reach){
+                        lit=true;
+                        break;
+                    }
+                }
+            }
+            if(lit){
+                illumination.transform.localPosition=localChest;
+                illumination.m_Radius=1.5f;
+            }else{
+                illumination.m_Radius=0f;
+            }
+        }catch(Exception error){
+            try{if(illumination!=null)illumination.m_Radius=0f;}catch{}
+            illuminationDisplay.Failed(error);
+        }
+    }
+
+    internal void ClearIllumination()
+    {
+        try{if(illumination!=null)illumination.m_Radius=0f;}
+        catch(Exception error){illuminationDisplay.Failed(error);}
+    }
+
     internal void ReleaseWindowGlow()
     {
+        ClearIllumination();
         try{highlights.Dispose();}
         catch(Exception error){MelonLoader.MelonLogger.Warning("清理飞艇夜窗绘制时发生错误。\n"+error);}
     }
